@@ -1,1 +1,146 @@
+name: Build APK
 
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: touchtrail-release-build
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: 8.9
+
+      - name: Tentukan versi rilis berikutnya
+        id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          BASE=$(grep -oP '^BASE_VERSION=\K[0-9]+(\.[0-9]+){1,2}$' gradle.properties || true)
+          if [[ -z "$BASE" ]]; then
+            echo "::error::BASE_VERSION tidak valid atau tidak ditemukan di gradle.properties"
+            exit 1
+          fi
+
+          git fetch --force --tags origin
+
+          {
+            git tag --list
+            gh release list --limit 1000 --json tagName --jq '.[].tagName'
+          } | sed 's/^v//' \
+            | grep -E '^[0-9]+(\.[0-9]+){1,2}$' \
+            | sort -Vu > /tmp/touchtrail-versions.txt || true
+
+          LAST=$(tail -n 1 /tmp/touchtrail-versions.txt 2>/dev/null || true)
+
+          if [[ -z "$LAST" ]]; then
+            VERSION="$BASE"
+          else
+            PREFIX="${LAST%.*}"
+            LAST_PART="${LAST##*.}"
+            NEXT="${PREFIX}.$((LAST_PART + 1))"
+
+            VERSION=$(printf '%s\n%s\n' "$BASE" "$NEXT" | sort -V | tail -n 1)
+          fi
+
+          while git rev-parse -q --verify "refs/tags/v${VERSION}" >/dev/null \
+             || gh release view "v${VERSION}" >/dev/null 2>&1; do
+            PREFIX="${VERSION%.*}"
+            LAST_PART="${VERSION##*.}"
+            VERSION="${PREFIX}.$((LAST_PART + 1))"
+          done
+
+          echo "Versi dasar: $BASE"
+          echo "Versi terakhir terdeteksi: ${LAST:-belum ada}"
+          echo "Versi rilis baru: $VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Siapkan keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          mkdir -p app/keystore
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > app/keystore/release.jks
+            echo "Memakai keystore tetap dari secret."
+            keytool -list -keystore app/keystore/release.jks -storepass "$KEYSTORE_PASSWORD" | grep -i "SHA-256\|SHA256\|Certificate fingerprint" || true
+          else
+            echo "::warning::Secret KEYSTORE_BASE64 kosong. Membuat keystore sementara: APK tetap jadi, tetapi tanda tangannya berbeda tiap build sehingga tidak bisa menimpa versi yang sudah terpasang. Isi secret KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD untuk tanda tangan tetap."
+            keytool -genkeypair -v -keystore app/keystore/release.jks -storetype JKS \
+              -alias touchtrail -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass touchtrail-temp -keypass touchtrail-temp -dname "CN=TouchTrail"
+            {
+              echo "TT_STORE_PASS=touchtrail-temp"
+              echo "TT_ALIAS=touchtrail"
+              echo "TT_KEY_PASS=touchtrail-temp"
+            } >> "$GITHUB_ENV"
+          fi
+
+      - name: Build Release APK
+        env:
+          VERSION_NAME: ${{ steps.ver.outputs.version }}
+          KEYSTORE_PATH: ${{ github.workspace }}/app/keystore/release.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || env.TT_STORE_PASS }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS || env.TT_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || env.TT_KEY_PASS }}
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Verifikasi tanda tangan APK
+        run: |
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | tail -1)
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/*.apk | grep -i "SHA-256\|Signer"
+
+      - name: Cleanup Keystore
+        if: always()
+        run: rm -rf app/keystore
+
+      - name: Upload Release APK
+        uses: actions/upload-artifact@v6
+        with:
+          name: TouchTrail-v${{ steps.ver.outputs.version }}-release
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+      - name: Siapkan APK untuk Release
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/release/*.apk "dist/TouchTrail-v${{ steps.ver.outputs.version }}.apk"
+          (cd dist && sha256sum "TouchTrail-v${{ steps.ver.outputs.version }}.apk" > "TouchTrail-v${{ steps.ver.outputs.version }}.apk.sha256")
+
+      - name: Publikasikan GitHub Release baru
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1 \
+             || gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::Tag $TAG sudah ada. Jalankan ulang workflow agar versi berikutnya dipilih."
+            exit 1
+          fi
+
+          gh release create "$TAG" dist/* \
+            --target "$GITHUB_SHA" \
+            --title "Touch Trail $TAG" \
+            --generate-notes
