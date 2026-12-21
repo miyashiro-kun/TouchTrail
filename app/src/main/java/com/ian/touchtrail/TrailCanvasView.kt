@@ -49,6 +49,9 @@ class TrailCanvasView(ctx: Context) : View(ctx) {
         feed(action, id, screenX - loc[0], screenY - loc[1])
     }
 
+    /** Goresan contoh untuk pratinjau, koordinat view. */
+    fun demo(action: Int, x: Float, y: Float) = feed(action, 99, x, y)
+
     private fun feed(action: Int, id: Int, x: Float, y: Float) {
         val now = SystemClock.uptimeMillis()
         when (action) {
