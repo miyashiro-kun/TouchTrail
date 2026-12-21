@@ -70,7 +70,7 @@ class TouchReader(
         while (!stopped) {
             val devs = detect()
             if (devs.isEmpty()) {
-                status("Layar sentuh tidak terbaca. Aktifkan Shizuku (dan beri izin) atau gunakan root.")
+                status("Layar sentuh tidak terbaca. $why")
                 if (!sleepMs(backoff)) return
                 backoff = (backoff * 2).coerceAtMost(12000L)
                 continue
@@ -101,8 +101,14 @@ class TouchReader(
 
     private val axisRe = Regex("""(ABS_MT_POSITION_X|ABS_MT_POSITION_Y|ABS_X|ABS_Y)\s*:\s*value\s+-?\d+,\s*min\s+(-?\d+),\s*max\s+(-?\d+)""")
 
+    private var why = ""
+
     private fun detect(): List<Info> {
-        val text = Privileged.run("getevent -lp") ?: return emptyList()
+        val text = Privileged.run("getevent -lp")
+        if (text == null) {
+            why = "getevent gagal dijalankan. ${Privileged.lastError}"
+            return emptyList()
+        }
         val all = ArrayList<Info>()
         var cur: Info? = null
         for (raw in text.lines()) {
@@ -123,6 +129,8 @@ class TouchReader(
                 "ABS_Y" -> c.lgY = ax
             }
         }
+        why = if (all.isEmpty()) "getevent tidak menampilkan perangkat apa pun."
+            else "Tidak ada layar sentuh di antara: " + all.joinToString { it.name }
         val usable = all.filter { it.usable && it.path.startsWith("/dev/") }
         val direct = usable.filter { it.direct }
         if (direct.isNotEmpty()) return direct

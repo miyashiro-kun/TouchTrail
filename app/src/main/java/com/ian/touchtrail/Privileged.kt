@@ -12,6 +12,9 @@ import java.util.concurrent.TimeUnit
  */
 object Privileged {
 
+    /** Penyebab kegagalan terakhir, ditampilkan di status. */
+    @Volatile var lastError = ""
+
     fun shizukuRunning(): Boolean = try { Shizuku.pingBinder() } catch (_: Throwable) { false }
 
     fun shizukuGranted(): Boolean = try {
@@ -29,19 +32,23 @@ object Privileged {
                 m.isAccessible = true
                 val p = m.invoke(null, arrayOf("sh", "-c", cmd), null, null) as? Process
                 if (p != null) return p
-            } catch (_: Throwable) { }
+            } catch (t: Throwable) { lastError = "Shizuku: ${t.cause ?: t}" }
         }
         return try { Runtime.getRuntime().exec(arrayOf("su", "-c", cmd)) } catch (_: Throwable) { null }
     }
 
-    /** Jalankan [cmd], tunggu selesai (maks [timeoutSec] detik), kembalikan stdout. Panggil dari thread latar. */
-    fun run(cmd: String, timeoutSec: Long = 6): String? {
+    /** Jalankan [cmd], tunggu selesai, kembalikan stdout. Panggil dari thread latar. */
+    fun run(cmd: String): String? {
         val p = start("$cmd 2>/dev/null") ?: return null
         return try {
             val out = p.inputStream.bufferedReader().readText()
-            p.waitFor(timeoutSec, TimeUnit.SECONDS)
+            // Jangan pakai waitFor(timeout): pada proses Shizuku ia bisa melempar exception
+            // bila proses belum benar-benar selesai, sehingga output yang sudah terbaca ikut terbuang.
+            try { p.waitFor() } catch (_: Throwable) { }
             out
-        } catch (_: Throwable) { null } finally { try { p.destroy() } catch (_: Throwable) { } }
+        } catch (t: Throwable) {
+            lastError = t.toString(); null
+        } finally { try { p.destroy() } catch (_: Throwable) { } }
     }
 
     /** Panggil dari thread latar. */
