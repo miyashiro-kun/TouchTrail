@@ -35,6 +35,7 @@ class MainActivity : AppCompatActivity() {
     private var pickFor: SpecialTrail? = null
     private var step = 0
     private lateinit var dot: View
+    private lateinit var applyBtn: MaterialButton
     private lateinit var home: View
 
     private val picker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -111,13 +112,18 @@ class MainActivity : AppCompatActivity() {
             val c = Card(t); cards.add(c)
             stack.addView(c.box, FrameLayout.LayoutParams((resources.displayMetrics.widthPixels * 0.72f).toInt(), -1, Gravity.CENTER_HORIZONTAL))
         }
-        trailPage.addView(stack, LinearLayout.LayoutParams(-1, 0, 1f).apply { setMargins(0, dp(20), 0, dp(28)) })
+        trailPage.addView(stack, LinearLayout.LayoutParams(-1, 0, 1f).apply { setMargins(0, dp(20), 0, dp(8)) })
+        applyBtn = MaterialButton(this).apply {
+            text = "Terapkan"; minHeight = dp(56); cornerRadius = dp(28)
+            setOnClickListener { cards[front].closePanel(); applyTrail(trails[front]) }
+        }
+        trailPage.addView(applyBtn, lp().apply { setMargins(dp(40), 0, dp(40), dp(12)) })
         home = trailPage
         stack.addOnLayoutChangeListener { v, _, t, _, b, _, oldT, _, oldB ->
             if (b - t != oldB - oldT) v.post {
                 cards.forEach { c ->
                     c.box.layoutParams = (c.box.layoutParams as FrameLayout.LayoutParams).apply {
-                        height = ((b - t) * 0.7f).toInt(); gravity = Gravity.CENTER
+                        height = ((b - t) * 0.74f).toInt(); gravity = Gravity.CENTER
                     }
                 }
             }
@@ -151,13 +157,13 @@ class MainActivity : AppCompatActivity() {
             c.box.animate().cancel()
             c.box.visibility = if (far <= 2) View.VISIBLE else View.INVISIBLE
             val moved = animate && previous != front
-            // kartu depan lama tetap di tengah sampai tertutup, baru mundur
+            // semua kartu bergerak bersamaan; kartu lama tetap di bawah kartu yang maju
             val leaving = moved && i == previous
             c.box.translationZ = dp(if (leaving) 8 else 10 - far * 3).toFloat()
             if (d != 0) c.canvas.setTrail(c.trail, Prefs.config(this, c.trail))
             val scale = 1f - far * 0.08f
             c.box.animate().translationX(dp(26 * d).toFloat()).scaleX(scale).scaleY(scale)
-                .setStartDelay(if (leaving) 220L else 0L).setDuration(if (animate) 380L else 0L)
+                .setStartDelay(0L).setDuration(if (animate) 380L else 0L)
                 .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
             c.title.animate().cancel()
             c.title.alpha = 1f; c.title.translationY = 0f
@@ -173,6 +179,7 @@ class MainActivity : AppCompatActivity() {
         val previous = front
         front = (to + trails.size) % trails.size
         arrange(true, previous)
+        refresh()
     }
 
     private inner class Card(val trail: SpecialTrail) {
@@ -281,9 +288,6 @@ class MainActivity : AppCompatActivity() {
         buttons.addView(MaterialButton(this, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
             text = "Gambar"; setOnClickListener { close(); pickImage(t) }
         })
-        buttons.addView(MaterialButton(this).apply {
-            text = "Terapkan"; setOnClickListener { applyTrail(t); close() }
-        }, LinearLayout.LayoutParams(0, -2, 1f))
         col.addView(buttons, lp(4))
         return ScrollView(this).apply {
             val r = dp(24).toFloat()
@@ -381,6 +385,7 @@ class MainActivity : AppCompatActivity() {
             else -> color(androidx.appcompat.R.attr.colorError)
         }
         dot.background = shape(c, 7)
+        applyBtn.text = if (TrailService.running && trails[front] == Prefs.trail(this)) "Diterapkan ✓" else "Terapkan"
     }
 
     private fun statusDialog() {
