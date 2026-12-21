@@ -1,6 +1,7 @@
 package com.ian.touchtrail
 
 import android.Manifest
+import android.animation.ValueAnimator
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.BitmapFactory
@@ -37,6 +38,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var dot: View
     private lateinit var applyBtn: MaterialButton
     private lateinit var home: View
+    private var tab = 1
 
     private val picker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val t = pickFor ?: return@registerForActivityResult
@@ -46,7 +48,7 @@ class MainActivity : AppCompatActivity() {
                 contentResolver.openInputStream(uri)!!.use { i -> tmp.outputStream().use { i.copyTo(it) } }
                 tmp.renameTo(image(t))
                 runOnUiThread { cards.getOrNull(t.ordinal)?.load() }
-            } catch (_: Exception) { runOnUiThread { toast("Gambar gagal dibuka") } }
+            } catch (_: Exception) { runOnUiThread { toast(L.t("Gambar gagal dibuka")) } }
         }.start()
     }
 
@@ -84,10 +86,12 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         pickFor = trails.firstOrNull { it.id == savedInstanceState?.getString("pick") }
         front = Prefs.trail(this).ordinal
+        tab = savedInstanceState?.getInt("tab") ?: 1
         setContentView(buildUi())
+        if (savedInstanceState == null) splash()
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
     }
-    override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); out.putString("pick", pickFor?.id) }
+    override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); out.putString("pick", pickFor?.id); out.putInt("tab", tab) }
     override fun onResume() { super.onResume(); ui.post(poll); ui.post(demo) }
     override fun onPause() { ui.removeCallbacksAndMessages(null); super.onPause() }
 
@@ -100,9 +104,9 @@ class MainActivity : AppCompatActivity() {
         val top = LinearLayout(this).apply { setPadding(dp(24), dp(16), dp(12), 0); gravity = Gravity.CENTER_VERTICAL }
         val titles = column()
         titles.addView(text("Custom Tap Trail", 26f, color(androidx.appcompat.R.attr.colorPrimary)))
-        titles.addView(text("Ganti show tap mu", 15f, color(M.attr.colorOnSurfaceVariant)))
+        titles.addView(text(L.t("Ganti show tap mu"), 15f, color(M.attr.colorOnSurfaceVariant)))
         top.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
-        val hit = FrameLayout(this).apply { contentDescription = "Status trail"; setOnClickListener { statusDialog() } }
+        val hit = FrameLayout(this).apply { contentDescription = L.t("Status trail"); setOnClickListener { statusDialog() } }
         dot = View(this)
         hit.addView(dot, FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER))
         top.addView(hit, LinearLayout.LayoutParams(dp(48), dp(48)))
@@ -114,7 +118,7 @@ class MainActivity : AppCompatActivity() {
         }
         trailPage.addView(stack, LinearLayout.LayoutParams(-1, 0, 1f).apply { setMargins(0, dp(20), 0, dp(8)) })
         applyBtn = MaterialButton(this).apply {
-            text = "Terapkan"; minHeight = dp(56); cornerRadius = dp(28)
+            text = L.t("Terapkan"); minHeight = dp(56); cornerRadius = dp(28)
             setOnClickListener { cards[front].closePanel(); applyTrail(trails[front]) }
         }
         trailPage.addView(applyBtn, lp().apply { setMargins(dp(40), 0, dp(40), dp(12)) })
@@ -135,13 +139,15 @@ class MainActivity : AppCompatActivity() {
         pages.addView(trailPage); pages.addView(settings)
         root.addView(pages, LinearLayout.LayoutParams(-1, 0, 1f))
         val nav = BottomNavigationView(this)
-        nav.menu.add(0, 1, 0, "Trail").setIcon(R.drawable.ic_trail)
-        nav.menu.add(0, 2, 1, "Pengaturan").setIcon(R.drawable.ic_settings)
+        nav.menu.add(0, 1, 0, L.t("Trail")).setIcon(R.drawable.ic_trail)
+        nav.menu.add(0, 2, 1, L.t("Pengaturan")).setIcon(R.drawable.ic_settings)
         nav.setOnItemSelectedListener {
+            tab = it.itemId
             trailPage.visibility = if (it.itemId == 1) View.VISIBLE else View.GONE
             settings.visibility = if (it.itemId == 2) View.VISIBLE else View.GONE
             true
         }
+        nav.selectedItemId = tab
         root.addView(nav, lp())
         return root
     }
@@ -276,17 +282,17 @@ class MainActivity : AppCompatActivity() {
             }, LinearLayout.LayoutParams(0, -2, 1f))
             col.addView(row, lp())
         }
-        slider("Ukuran", 0.5f, 2f, 0.05f, cfg.size) { save(cfg.copy(size = it)) }
+        slider(L.t("Ukuran"), 0.5f, 2f, 0.05f, cfg.size) { save(cfg.copy(size = it)) }
         if (t == SpecialTrail.YUGIOH) col.addView(MaterialSwitch(this).apply {
-            text = "Aura kartu"; isChecked = cfg.aura; setPadding(dp(8), 0, dp(8), 0)
+            text = L.t("Aura kartu"); isChecked = cfg.aura; setPadding(dp(8), 0, dp(8), 0)
             setOnCheckedChangeListener { _, on -> save(cfg.copy(aura = on)) }
         }, lp())
-        else slider("Hue", 0f, 359f, 1f, cfg.hue.toFloat()) { save(cfg.copy(hue = it.roundToInt())) }
-        slider("Panjang", 0.5f, 2f, 0.05f, cfg.length) { save(cfg.copy(length = it)) }
-        slider("Pudar", 0.5f, 2f, 0.05f, cfg.fade) { save(cfg.copy(fade = it)) }
+        else slider(L.t("Hue"), 0f, 359f, 1f, cfg.hue.toFloat()) { save(cfg.copy(hue = it.roundToInt())) }
+        slider(L.t("Panjang"), 0.5f, 2f, 0.05f, cfg.length) { save(cfg.copy(length = it)) }
+        slider(L.t("Pudar"), 0.5f, 2f, 0.05f, cfg.fade) { save(cfg.copy(fade = it)) }
         val buttons = LinearLayout(this)
         buttons.addView(MaterialButton(this, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
-            text = "Gambar"; setOnClickListener { close(); pickImage(t) }
+            text = L.t("Gambar"); setOnClickListener { close(); pickImage(t) }
         })
         col.addView(buttons, lp(4))
         return ScrollView(this).apply {
@@ -298,15 +304,46 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Splash: logo muncul memantul, jejak sentuh mengitarinya, lalu memudar. */
+    private fun splash() {
+        val layer = FrameLayout(this).apply { setBackgroundColor(color(M.attr.colorSurfaceInverse)); isClickable = true }
+        val trail = TrailCanvasView(this).apply { releaseDelayMs = 200L }
+        trail.setTrail(Prefs.trail(this), Prefs.config(this, Prefs.trail(this)))
+        val logo = ImageView(this).apply { setImageResource(R.mipmap.ic_launcher); scaleX = 0f; scaleY = 0f; rotation = -90f }
+        val name = text("Custom Tap Trail", 24f, color(M.attr.colorOnSurfaceInverse)).apply { alpha = 0f; translationY = dp(24).toFloat() }
+        layer.addView(trail, FrameLayout.LayoutParams(-1, -1))
+        layer.addView(logo, FrameLayout.LayoutParams(dp(112), dp(112), Gravity.CENTER))
+        layer.addView(name, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER).apply { topMargin = dp(190) })
+        addContentView(layer, ViewGroup.LayoutParams(-1, -1))
+        logo.animate().scaleX(1f).scaleY(1f).rotation(0f).setDuration(700L)
+            .setInterpolator(android.view.animation.OvershootInterpolator(2f)).start()
+        name.animate().alpha(1f).translationY(0f).setStartDelay(500L).setDuration(400L).start()
+        var started = false
+        ValueAnimator.ofFloat(0f, 1f).apply {
+            startDelay = 350L; duration = 1100L
+            addUpdateListener {
+                val p = it.animatedValue as Float
+                val a = p * 2 * PI - PI / 2
+                val x = trail.width / 2f + dp(96) * cos(a).toFloat()
+                val y = trail.height / 2f + dp(96) * sin(a).toFloat()
+                trail.demo(if (!started) MotionEvent.ACTION_DOWN else if (p < 1f) MotionEvent.ACTION_MOVE else MotionEvent.ACTION_CANCEL, x, y)
+                started = true
+            }
+            start()
+        }
+        layer.animate().alpha(0f).setStartDelay(1800L).setDuration(300L)
+            .withEndAction { (layer.parent as? ViewGroup)?.removeView(layer) }.start()
+    }
+
     // ── Pengaturan ──
     private fun settingsPage(): View {
         val col = column().apply { setPadding(dp(20), dp(20), dp(20), dp(24)) }
-        col.addView(text("Pengaturan", 20f).apply { gravity = Gravity.CENTER }, lp())
+        col.addView(text(L.t("Pengaturan"), 20f).apply { gravity = Gravity.CENTER }, lp())
         val app = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         app.addView(ImageView(this).apply { setImageResource(R.mipmap.ic_launcher) }, LinearLayout.LayoutParams(dp(64), dp(64)))
         val names = column().apply { setPadding(dp(16), 0, 0, 0) }
         names.addView(text("Custom Tap Trail", 22f))
-        names.addView(text("Versi ${BuildConfig.VERSION_NAME}", 14f, color(M.attr.colorOnSurfaceVariant)))
+        names.addView(text("${L.t("Versi")} ${BuildConfig.VERSION_NAME}", 14f, color(M.attr.colorOnSurfaceVariant)))
         app.addView(names)
         col.addView(app, lp(24))
 
@@ -315,16 +352,16 @@ class MainActivity : AppCompatActivity() {
             tv.compoundDrawablePadding = dp(16)
             tv.compoundDrawableTintList = ColorStateList.valueOf(color(M.attr.colorOnSurfaceVariant))
         }
-        col.addView(text("Jejak sentuh", 14f, color(M.attr.colorOnSurfaceVariant)), lp(28))
+        col.addView(text(L.t("Jejak sentuh"), 14f, color(M.attr.colorOnSurfaceVariant)), lp(28))
         fun toggle(s: String, res: Int, init: Boolean, set: (Boolean) -> Unit) = col.addView(MaterialSwitch(this).apply {
             text = s; textSize = 16f; isChecked = init; minHeight = dp(68); setPadding(dp(16), 0, dp(16), 0); icon(this, res)
             setOnCheckedChangeListener { _, on -> set(on); TrailService.reload(this@MainActivity) }
         }, lp())
-        toggle("Sembunyikan Show taps bawaan", R.drawable.ic_hide, Prefs.hideTaps(this)) { Prefs.setHideTaps(this, it) }
-        toggle("Pulihkan Show taps saat mati", R.drawable.ic_restore, Prefs.restoreTaps(this)) { Prefs.setRestoreTaps(this, it) }
-        toggle("Suara \"ehe\" (Paimon)", R.drawable.ic_sound, Prefs.sound(this)) { Prefs.setSound(this, it) }
+        toggle(L.t("Sembunyikan Show taps bawaan"), R.drawable.ic_hide, Prefs.hideTaps(this)) { Prefs.setHideTaps(this, it) }
+        toggle(L.t("Pulihkan Show taps saat mati"), R.drawable.ic_restore, Prefs.restoreTaps(this)) { Prefs.setRestoreTaps(this, it) }
+        toggle(L.t("Suara \"ehe\" (Paimon)"), R.drawable.ic_sound, Prefs.sound(this)) { Prefs.setSound(this, it) }
 
-        col.addView(text("Lainnya", 14f, color(M.attr.colorOnSurfaceVariant)), lp(20))
+        col.addView(text(L.t("Lainnya"), 14f, color(M.attr.colorOnSurfaceVariant)), lp(20))
         val box = column().apply { background = shape(color(M.attr.colorSecondaryContainer), 24) }
         fun row(s: String, res: Int, click: () -> Unit) {
             val r = LinearLayout(this).apply {
@@ -335,42 +372,48 @@ class MainActivity : AppCompatActivity() {
             r.addView(text("›", 24f, color(M.attr.colorOnSecondaryContainer)))
             box.addView(r, lp(0, dp(60)))
         }
-        row("Hubungkan ADB", R.drawable.ic_link) { pairAdb() }
-        row("Opsi Developer", R.drawable.ic_code) {
+        row(L.t("Bahasa"), R.drawable.ic_language) {
+            MaterialAlertDialogBuilder(this).setTitle(L.t("Bahasa"))
+                .setSingleChoiceItems(L.names, L.lang) { d, i ->
+                    d.dismiss(); L.set(this, i); TrailService.reload(this); recreate()
+                }.show()
+        }
+        row(L.t("Hubungkan ADB"), R.drawable.ic_link) { pairAdb() }
+        row(L.t("Opsi Developer"), R.drawable.ic_code) {
             try { startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
-            catch (_: Exception) { toast("Opsi Developer belum aktif") }
+            catch (_: Exception) { toast(L.t("Opsi Developer belum aktif")) }
         }
-        row("Tes root", R.drawable.ic_root) {
+        row(L.t("Tes root"), R.drawable.ic_root) {
             Thread { val ok = Privileged.rootAvailable()
-                runOnUiThread { toast(if (ok) "Root tersedia" else "Root tidak tersedia") } }.start()
+                runOnUiThread { toast(if (ok) L.t("Root tersedia") else L.t("Root tidak tersedia")) } }.start()
         }
-        row("Cek update", R.drawable.ic_update) { checkUpdate() }
-        row("Tentang", R.drawable.ic_info) {
-            dialog("Tentang", "Custom Tap Trail ${BuildConfig.VERSION_NAME}\nPengganti Show taps dengan jejak sentuhan. Jejak berasal dari Geez Launcher.\nLisensi GPL-3.0.")
+        row(L.t("Cek update"), R.drawable.ic_update) { checkUpdate() }
+        row(L.t("Tentang"), R.drawable.ic_info) {
+            dialog(L.t("Tentang"), "Custom Tap Trail ${BuildConfig.VERSION_NAME}\n" + L.t("Pengganti Show taps dengan jejak sentuhan. Jejak berasal dari Geez Launcher.\nLisensi GPL-3.0."))
         }
-        row("Kredit library", R.drawable.ic_heart) {
-            dialog("Kredit library", "AndroidX (Apache 2.0)\nMaterial Components (Apache 2.0)\nKotlin (Apache 2.0)\nShizuku API oleh RikkaApps (MIT)\nlibadb-android dan sun-security-android oleh Muntashir Al-Islam\nConscrypt (Apache 2.0)\nData kartu: YGOPRODeck\nBelakang kartu: Yugipedia/Fandom")
+        row(L.t("Kredit library"), R.drawable.ic_heart) {
+            dialog(L.t("Kredit library"), "AndroidX (Apache 2.0)\nMaterial Components (Apache 2.0)\nKotlin (Apache 2.0)\nShizuku API oleh RikkaApps (MIT)\nlibadb-android dan sun-security-android oleh Muntashir Al-Islam\nConscrypt (Apache 2.0)\nData kartu: YGOPRODeck\nBelakang kartu: Yugipedia/Fandom")
         }
         col.addView(box, lp(8))
         return ScrollView(this).apply { addView(col) }
     }
 
     private fun dialog(title: String, msg: String) {
-        MaterialAlertDialogBuilder(this).setTitle(title).setMessage(msg).setPositiveButton("Tutup", null).show()
+        MaterialAlertDialogBuilder(this).setTitle(title).setMessage(msg).setPositiveButton(L.t("Tutup"), null).show()
     }
 
     private fun pickImage(t: SpecialTrail) {
         pickFor = t
         if (!image(t).exists()) return picker.launch("image/*")
-        MaterialAlertDialogBuilder(this).setTitle("Gambar kartu")
-            .setItems(arrayOf("Pilih gambar lain", "Hapus gambar")) { _, i ->
+        MaterialAlertDialogBuilder(this).setTitle(L.t("Gambar kartu"))
+            .setItems(arrayOf(L.t("Pilih gambar lain"), L.t("Hapus gambar"))) { _, i ->
                 if (i == 0) picker.launch("image/*") else { image(t).delete(); cards[t.ordinal].load() }
             }.show()
     }
 
     private fun applyTrail(t: SpecialTrail) {
         Prefs.setTrail(this, t)
-        if (!Settings.canDrawOverlays(this)) { toast("Beri izin tampil di atas aplikasi lain dulu"); openOverlay() }
+        if (!Settings.canDrawOverlays(this)) { toast(L.t("Beri izin tampil di atas aplikasi lain dulu")); openOverlay() }
         else if (TrailService.running) TrailService.reload(this) else TrailService.start(this)
         ui.postDelayed({ refresh() }, 600)
     }
@@ -385,37 +428,37 @@ class MainActivity : AppCompatActivity() {
             else -> color(androidx.appcompat.R.attr.colorError)
         }
         dot.background = shape(c, 7)
-        applyBtn.text = if (TrailService.running && trails[front] == Prefs.trail(this)) "Diterapkan ✓" else "Terapkan"
+        applyBtn.text = if (TrailService.running && trails[front] == Prefs.trail(this)) L.t("Diterapkan ✓") else L.t("Terapkan")
     }
 
     private fun statusDialog() {
         val shizuku = packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
         val (label, action) = when {
-            !Settings.canDrawOverlays(this) -> "Beri izin overlay" to { openOverlay() }
+            !Settings.canDrawOverlays(this) -> L.t("Beri izin overlay") to { openOverlay() }
             Privileged.shizukuGranted() || Adb.paired -> null to {}
-            Privileged.shizukuRunning() -> "Beri izin Shizuku" to {
+            Privileged.shizukuRunning() -> L.t("Beri izin Shizuku") to {
                 try { Shizuku.requestPermission(100) } catch (_: Throwable) { }
             }
-            shizuku != null -> "Buka Shizuku" to { startActivity(shizuku) }
-            Build.VERSION.SDK_INT >= 30 -> "Hubungkan ADB" to { pairAdb() }
-            else -> "Unduh Shizuku" to { open("https://shizuku.rikka.app/download/") }
+            shizuku != null -> L.t("Buka Shizuku") to { startActivity(shizuku) }
+            Build.VERSION.SDK_INT >= 30 -> L.t("Hubungkan ADB") to { pairAdb() }
+            else -> L.t("Unduh Shizuku") to { open("https://shizuku.rikka.app/download/") }
         }
-        val b = MaterialAlertDialogBuilder(this).setTitle("Status")
-            .setMessage(if (TrailService.running) TrailService.status else "Trail mati. Pilih kartu lalu tekan Terapkan.")
-            .setPositiveButton("Tutup", null)
+        val b = MaterialAlertDialogBuilder(this).setTitle(L.t("Status"))
+            .setMessage(if (TrailService.running) L.status(TrailService.status) else L.t("Trail mati. Pilih kartu lalu tekan Terapkan."))
+            .setPositiveButton(L.t("Tutup"), null)
         if (label != null) b.setNeutralButton(label) { _, _ -> action() }
-        if (TrailService.running) b.setNegativeButton("Matikan trail") { _, _ -> TrailService.stop(this); ui.postDelayed({ refresh() }, 400) }
+        if (TrailService.running) b.setNegativeButton(L.t("Matikan trail")) { _, _ -> TrailService.stop(this); ui.postDelayed({ refresh() }, 400) }
         b.show()
     }
 
     private fun pairAdb() {
-        if (Build.VERSION.SDK_INT < 30) return toast("Butuh Android 11 ke atas")
+        if (Build.VERSION.SDK_INT < 30) return toast(L.t("Butuh Android 11 ke atas"))
         if (!getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())
-            return toast("Izinkan notifikasi Touch Trail dulu")
+            return toast(L.t("Izinkan notifikasi Touch Trail dulu"))
         startForegroundService(Intent(this, PairService::class.java))
-        toast("Nyalakan Wireless debugging, lalu pilih Pair with pairing code")
+        toast(L.t("Nyalakan Wireless debugging, lalu pilih Pair with pairing code"))
         try { startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
-        catch (_: Exception) { toast("Aktifkan Opsi Developer dulu") }
+        catch (_: Exception) { toast(L.t("Aktifkan Opsi Developer dulu")) }
     }
 
     private fun openOverlay() =
@@ -423,8 +466,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun checkUpdate() {
         val repo = BuildConfig.REPO
-        if (repo.isEmpty()) return toast("Cek update hanya aktif di APK dari GitHub Actions")
-        toast("Memeriksa…")
+        if (repo.isEmpty()) return toast(L.t("Cek update hanya aktif di APK dari GitHub Actions"))
+        toast(L.t("Memeriksa…"))
         Thread {
             try {
                 val c = URL("https://api.github.com/repos/$repo/releases/latest").openConnection() as HttpURLConnection
@@ -434,12 +477,12 @@ class MainActivity : AppCompatActivity() {
                 fun code(v: String) = v.split(".").map { it.toIntOrNull() ?: 0 }.let { p -> (0..2).fold(0) { a, i -> a * 1000 + p.getOrElse(i) { 0 } } }
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
-                    if (code(tag) <= code(BuildConfig.VERSION_NAME)) toast("Sudah versi terbaru")
-                    else MaterialAlertDialogBuilder(this).setTitle("Versi $tag tersedia")
-                        .setPositiveButton("Unduh") { _, _ -> open(j.getString("html_url")) }
-                        .setNegativeButton("Nanti", null).show()
+                    if (code(tag) <= code(BuildConfig.VERSION_NAME)) toast(L.t("Sudah versi terbaru"))
+                    else MaterialAlertDialogBuilder(this).setTitle("Update: $tag")
+                        .setPositiveButton(L.t("Unduh")) { _, _ -> open(j.getString("html_url")) }
+                        .setNegativeButton(L.t("Nanti"), null).show()
                 }
-            } catch (_: Exception) { runOnUiThread { toast("Gagal memeriksa update") } }
+            } catch (_: Exception) { runOnUiThread { toast(L.t("Gagal memeriksa update")) } }
         }.start()
     }
 }

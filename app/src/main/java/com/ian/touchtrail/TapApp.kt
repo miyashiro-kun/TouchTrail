@@ -7,6 +7,7 @@ import com.google.android.material.color.DynamicColors
 class TapApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        L.init(this)
         Adb.init(this)
         PaimonAssets.init(this)
         JellyAssets.init(this)
