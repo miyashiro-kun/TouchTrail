@@ -112,8 +112,7 @@ class TrailService : Service() {
     }
 
     private fun applyPrefs() {
-        val t = Prefs.trail(this)
-        view?.setTrail(t, Prefs.config(this, t))
+        view?.setActive(this)
         PaimonAssets.soundOn = Prefs.sound(this)
         setSystemTaps(on = !Prefs.hideTaps(this), onlyIfWeDisabled = true)
     }

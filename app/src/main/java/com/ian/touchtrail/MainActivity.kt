@@ -21,11 +21,10 @@ import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.slider.Slider
-import org.json.JSONObject
+import com.google.android.material.progressindicator.LinearProgressIndicator
 import rikka.shizuku.Shizuku
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
+import java.util.Locale
 import kotlin.math.*
 
 class MainActivity : AppCompatActivity() {
@@ -39,6 +38,27 @@ class MainActivity : AppCompatActivity() {
     private lateinit var applyBtn: MaterialButton
     private lateinit var home: View
     private var tab = 1
+
+    // ── Geez Trail ──
+    private val geezAll = GeezTrail.values()
+    private lateinit var geezSel: GeezTrail
+    private lateinit var geezCanvas: TrailCanvasView
+    private lateinit var geezTitle: TextView
+    private lateinit var geezApply: MaterialButton
+    private lateinit var geezPage: View
+    private val geezTiles = HashMap<GeezTrail, TextView>()
+    private var geezPanel: View? = null
+    private lateinit var geezCard: FrameLayout
+    private var geezStep = 0
+    private var geezTouched = 0L
+
+    // ── Update ──
+    private var downloading = false
+    private var updBlock: View? = null
+    private lateinit var updText: TextView
+    private lateinit var updBar: LinearProgressIndicator
+    private lateinit var updBtn: MaterialButton
+    private var updAction: () -> Unit = {}
 
     private val picker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val t = pickFor ?: return@registerForActivityResult
@@ -71,6 +91,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val demoGeez = object : Runnable {
+        override fun run() {
+            val c = geezCanvas
+            if (geezPage.visibility == View.VISIBLE && c.width > 0 && SystemClock.uptimeMillis() - geezTouched > 1500L) {
+                val n = geezStep++ % 90
+                val p = n / 55f
+                val x = c.width * (0.15f + 0.7f * p)
+                val y = c.height * ((if (geezPanel != null) 0.16f else 0.42f) + 0.08f * sin(p * 2 * PI).toFloat())
+                if (n <= 55) c.demo(when (n) { 0 -> MotionEvent.ACTION_DOWN; 55 -> MotionEvent.ACTION_CANCEL; else -> MotionEvent.ACTION_MOVE }, x, y)
+            }
+            ui.postDelayed(this, 16)
+        }
+    }
+
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun color(attr: Int) = MaterialColors.getColor(this, attr, 0)
     private fun image(t: SpecialTrail) = File(filesDir, "card_${t.id}")
@@ -87,12 +121,13 @@ class MainActivity : AppCompatActivity() {
         pickFor = trails.firstOrNull { it.id == savedInstanceState?.getString("pick") }
         front = Prefs.trail(this).ordinal
         tab = savedInstanceState?.getInt("tab") ?: 1
+        geezSel = GeezTrail.fromId(savedInstanceState?.getString("geez") ?: Prefs.geez(this).id)
         setContentView(buildUi())
         if (savedInstanceState == null) splash()
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
     }
-    override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); out.putString("pick", pickFor?.id); out.putInt("tab", tab) }
-    override fun onResume() { super.onResume(); ui.post(poll); ui.post(demo) }
+    override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); out.putString("pick", pickFor?.id); out.putInt("tab", tab); out.putString("geez", geezSel.id) }
+    override fun onResume() { super.onResume(); ui.post(poll); ui.post(demo); ui.post(demoGeez) }
     override fun onPause() { ui.removeCallbacksAndMessages(null); super.onPause() }
 
     private fun buildUi(): View {
@@ -135,14 +170,18 @@ class MainActivity : AppCompatActivity() {
         arrange(false)
 
         val settings = settingsPage()
+        val geezPg = geezPage()
+        geezPage = geezPg
         settings.visibility = View.GONE
-        pages.addView(trailPage); pages.addView(settings)
+        pages.addView(geezPg); pages.addView(trailPage); pages.addView(settings)
         root.addView(pages, LinearLayout.LayoutParams(-1, 0, 1f))
         val nav = BottomNavigationView(this)
-        nav.menu.add(0, 1, 0, L.t("Trail")).setIcon(R.drawable.ic_trail)
-        nav.menu.add(0, 2, 1, L.t("Pengaturan")).setIcon(R.drawable.ic_settings)
+        nav.menu.add(0, 0, 0, "Geez Trail").setIcon(R.drawable.ic_geez)
+        nav.menu.add(0, 1, 1, L.t("Trail")).setIcon(R.drawable.ic_trail)
+        nav.menu.add(0, 2, 2, L.t("Pengaturan")).setIcon(R.drawable.ic_settings)
         nav.setOnItemSelectedListener {
             tab = it.itemId
+            geezPg.visibility = if (it.itemId == 0) View.VISIBLE else View.GONE
             trailPage.visibility = if (it.itemId == 1) View.VISIBLE else View.GONE
             settings.visibility = if (it.itemId == 2) View.VISIBLE else View.GONE
             true
@@ -150,6 +189,117 @@ class MainActivity : AppCompatActivity() {
         nav.selectedItemId = tab
         root.addView(nav, lp())
         return root
+    }
+
+    // ── Tab Geez Trail: kartu pratinjau, grid pilihan, tombol Terapkan ──
+    private fun geezPage(): View {
+        val page = column()
+        page.addView(text("Geez Trail", 26f, color(androidx.appcompat.R.attr.colorPrimary)).apply { setPadding(dp(24), dp(16), dp(24), 0) }, lp())
+
+        geezCard = FrameLayout(this).apply { background = shape(color(M.attr.colorSurfaceInverse), 24); clipToOutline = true }
+        geezCanvas = TrailCanvasView(this).apply { releaseDelayMs = 300L; selfTouch = true }
+        geezCanvas.setOnTouchListener { _, _ -> geezTouched = SystemClock.uptimeMillis(); false }
+        geezCanvas.setTrail(geezSel, Prefs.geezConfig(this))
+        geezCard.addView(geezCanvas, FrameLayout.LayoutParams(-1, -1))
+        geezTitle = text(geezSel.title, 20f, color(M.attr.colorOnSurfaceInverse))
+        geezTitle.setPadding(dp(20), dp(32), dp(20), dp(16))
+        val base = color(M.attr.colorSurfaceInverse)
+        geezTitle.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(base and 0x00FFFFFF, base))
+        geezCard.addView(geezTitle, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        // tombol setelan bulat kecil di pojok kanan atas
+        val gear = FrameLayout(this).apply {
+            background = shape(0x66000000, 18); contentDescription = L.t("Pengaturan Geez Trail")
+            setOnClickListener { toggleGeezPanel() }
+        }
+        gear.addView(ImageView(this).apply { setImageResource(R.drawable.ic_settings); imageTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt()) },
+            FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
+        geezCard.addView(gear, FrameLayout.LayoutParams(dp(36), dp(36), Gravity.TOP or Gravity.END).apply { setMargins(0, dp(12), dp(12), 0) })
+        page.addView(geezCard, LinearLayout.LayoutParams(-1, dp(250)).apply { setMargins(dp(20), dp(12), dp(20), dp(8)) })
+
+        val grid = GridLayout(this).apply { columnCount = 3; setPadding(dp(16), dp(4), dp(16), dp(8)) }
+        geezAll.forEach { t ->
+            val tile = text(t.title, 13f).apply {
+                gravity = Gravity.CENTER; setPadding(dp(6), dp(4), dp(6), dp(4)); minHeight = dp(52); maxLines = 2
+                setOnClickListener { selectGeez(t) }
+            }
+            geezTiles[t] = tile
+            grid.addView(tile, GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED, GridLayout.FILL, 1f))
+                .apply { width = 0; setMargins(dp(4), dp(4), dp(4), dp(4)) })
+        }
+        page.addView(ScrollView(this).apply { addView(grid) }, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        geezApply = MaterialButton(this).apply {
+            text = L.t("Terapkan"); minHeight = dp(56); cornerRadius = dp(28)
+            setOnClickListener { closeGeezPanel(); applyGeez() }
+        }
+        page.addView(geezApply, lp().apply { setMargins(dp(40), dp(4), dp(40), dp(12)) })
+        paintGeezTiles()
+        return page
+    }
+
+    private fun paintGeezTiles() {
+        geezTiles.forEach { (t, v) ->
+            val on = t == geezSel
+            v.background = shape(color(if (on) M.attr.colorPrimaryContainer else M.attr.colorSurfaceContainerHigh), 14)
+            v.setTextColor(color(if (on) M.attr.colorOnPrimaryContainer else M.attr.colorOnSurface))
+        }
+    }
+
+    private fun selectGeez(t: GeezTrail) {
+        geezSel = t
+        geezTitle.text = t.title
+        geezCanvas.setTrail(t, Prefs.geezConfig(this))
+        geezStep = 0; geezTouched = 0L
+        paintGeezTiles()
+        refresh()
+    }
+
+    private fun closeGeezPanel() {
+        val v = geezPanel ?: return
+        geezPanel = null
+        v.animate().translationY(v.height.toFloat()).setDuration(220L).withEndAction { geezCard.removeView(v) }.start()
+        if (Prefs.useGeez(this)) TrailService.reload(this)
+    }
+
+    /** Hue, panjang, dan pudar; berlaku untuk semua Geez Trail. */
+    private fun toggleGeezPanel() {
+        if (geezPanel != null) return closeGeezPanel()
+        val col = column().apply { setPadding(dp(12), dp(10), dp(12), dp(10)); isClickable = true }
+        col.addView(text(L.t("Pengaturan Geez Trail"), 16f).apply { setPadding(dp(8), 0, 0, 0) })
+        col.addView(text(L.t("Berlaku untuk semua Geez Trail"), 12f, color(M.attr.colorOnSurfaceVariant)).apply { setPadding(dp(8), 0, 0, 0) })
+        var cfg = Prefs.geezConfig(this)
+        fun save(c: TrailConfig) { cfg = c; Prefs.setGeezConfig(this, c); geezCanvas.setTrail(geezSel, c) }
+        fun slider(title: String, from: Float, to: Float, step: Float, v: Float, change: (Float) -> Unit) {
+            val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+            row.addView(text(title, 12f).apply { setPadding(dp(8), 0, 0, 0) }, LinearLayout.LayoutParams(dp(72), -2))
+            row.addView(Slider(this).apply {
+                valueFrom = from; valueTo = to; stepSize = step
+                value = (from + ((v - from) / step).roundToInt() * step).coerceIn(from, to)
+                addOnChangeListener { _, x, user -> if (user) change(x) }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            col.addView(row, lp())
+        }
+        slider(L.t("Hue"), 0f, 359f, 1f, cfg.hue.toFloat()) { save(cfg.copy(hue = it.roundToInt())) }
+        slider(L.t("Panjang"), 0.5f, 2f, 0.05f, cfg.length) { save(cfg.copy(length = it)) }
+        slider(L.t("Pudar"), 0.5f, 2f, 0.05f, cfg.fade) { save(cfg.copy(fade = it)) }
+        val v = ScrollView(this).apply {
+            val r = dp(24).toFloat()
+            background = GradientDrawable().apply {
+                setColor(color(M.attr.colorSurface)); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            }
+            addView(col)
+        }
+        geezPanel = v
+        geezCard.addView(v, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        v.translationY = geezCard.height.toFloat()
+        v.animate().translationY(0f).setDuration(300L).start()
+        geezStep = 0
+    }
+
+    private fun applyGeez() {
+        Prefs.setGeez(this, geezSel)
+        Prefs.setUseGeez(this, true)
+        startOrReload()
     }
 
     /** Kartu depan diam; kartu dari tumpukan belakang maju menimpanya. */
@@ -308,7 +458,7 @@ class MainActivity : AppCompatActivity() {
     private fun splash() {
         val layer = FrameLayout(this).apply { setBackgroundColor(color(M.attr.colorSurfaceInverse)); isClickable = true }
         val trail = TrailCanvasView(this).apply { releaseDelayMs = 200L }
-        trail.setTrail(Prefs.trail(this), Prefs.config(this, Prefs.trail(this)))
+        trail.setActive(this)
         val logo = ImageView(this).apply { setImageResource(R.mipmap.ic_launcher); scaleX = 0f; scaleY = 0f; rotation = -90f }
         val name = text("Custom Tap Trail", 24f, color(M.attr.colorOnSurfaceInverse)).apply { alpha = 0f; translationY = dp(24).toFloat() }
         layer.addView(trail, FrameLayout.LayoutParams(-1, -1))
@@ -378,7 +528,7 @@ class MainActivity : AppCompatActivity() {
                     d.dismiss(); L.set(this, i); TrailService.reload(this); recreate()
                 }.show()
         }
-        row(L.t("Hubungkan ADB"), R.drawable.ic_link) { pairAdb() }
+        row(L.t("Hubungkan ADB"), R.drawable.ic_link) { adbChooser() }
         row(L.t("Opsi Developer"), R.drawable.ic_code) {
             try { startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
             catch (_: Exception) { toast(L.t("Opsi Developer belum aktif")) }
@@ -388,6 +538,16 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread { toast(if (ok) L.t("Root tersedia") else L.t("Root tidak tersedia")) } }.start()
         }
         row(L.t("Cek update"), R.drawable.ic_update) { checkUpdate() }
+        // progres unduhan update muncul tepat di bawah baris "Cek update"
+        val upd = column().apply { setPadding(dp(20), 0, dp(20), dp(12)); visibility = View.GONE }
+        updText = text("", 14f, color(M.attr.colorOnSecondaryContainer))
+        updBar = LinearProgressIndicator(this).apply { max = 100; visibility = View.GONE }
+        updBtn = MaterialButton(this).apply { visibility = View.GONE; setOnClickListener { updAction() } }
+        upd.addView(updText, lp())
+        upd.addView(updBar, lp(8))
+        upd.addView(updBtn, lp(8))
+        box.addView(upd, lp())
+        updBlock = upd
         row(L.t("Tentang"), R.drawable.ic_info) {
             dialog(L.t("Tentang"), "Custom Tap Trail ${BuildConfig.VERSION_NAME}\n" + L.t("Pengganti Show taps dengan jejak sentuhan. Jejak berasal dari Geez Launcher.\nLisensi GPL-3.0."))
         }
@@ -413,6 +573,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun applyTrail(t: SpecialTrail) {
         Prefs.setTrail(this, t)
+        Prefs.setUseGeez(this, false)
+        startOrReload()
+    }
+
+    private fun startOrReload() {
         if (!Settings.canDrawOverlays(this)) { toast(L.t("Beri izin tampil di atas aplikasi lain dulu")); openOverlay() }
         else if (TrailService.running) TrailService.reload(this) else TrailService.start(this)
         ui.postDelayed({ refresh() }, 600)
@@ -428,7 +593,10 @@ class MainActivity : AppCompatActivity() {
             else -> color(androidx.appcompat.R.attr.colorError)
         }
         dot.background = shape(c, 7)
-        applyBtn.text = if (TrailService.running && trails[front] == Prefs.trail(this)) L.t("Diterapkan ✓") else L.t("Terapkan")
+        val on = TrailService.running
+        val geez = Prefs.useGeez(this)
+        applyBtn.text = if (on && !geez && trails[front] == Prefs.trail(this)) L.t("Diterapkan ✓") else L.t("Terapkan")
+        geezApply.text = if (on && geez && geezSel == Prefs.geez(this)) L.t("Diterapkan ✓") else L.t("Terapkan")
     }
 
     private fun statusDialog() {
@@ -440,8 +608,7 @@ class MainActivity : AppCompatActivity() {
                 try { Shizuku.requestPermission(100) } catch (_: Throwable) { }
             }
             shizuku != null -> L.t("Buka Shizuku") to { startActivity(shizuku) }
-            Build.VERSION.SDK_INT >= 30 -> L.t("Hubungkan ADB") to { pairAdb() }
-            else -> L.t("Unduh Shizuku") to { open("https://shizuku.rikka.app/download/") }
+            else -> L.t("Hubungkan ADB") to { adbChooser() }
         }
         val b = MaterialAlertDialogBuilder(this).setTitle(L.t("Status"))
             .setMessage(if (TrailService.running) L.status(TrailService.status) else L.t("Trail mati. Pilih kartu lalu tekan Terapkan."))
@@ -449,6 +616,32 @@ class MainActivity : AppCompatActivity() {
         if (label != null) b.setNeutralButton(label) { _, _ -> action() }
         if (TrailService.running) b.setNegativeButton(L.t("Matikan trail")) { _, _ -> TrailService.stop(this); ui.postDelayed({ refresh() }, 400) }
         b.show()
+    }
+
+    /** Dua cara ADB: Wireless debugging (ada notifikasi wireless) atau USB lewat `adb tcpip 5555` (tanpa notifikasi). */
+    private fun adbChooser() {
+        val mark = " ✓"
+        val labels = arrayOf(
+            "Wireless debugging" + if (Adb.paired && !Adb.usbMode) mark else "",
+            "USB (adb tcpip)" + if (Adb.paired && Adb.usbMode) mark else "")
+        MaterialAlertDialogBuilder(this).setTitle(L.t("Mode ADB"))
+            .setItems(labels) { _, i -> if (i == 0) pairAdb() else usbAdb() }.show()
+    }
+
+    private fun usbAdb() {
+        MaterialAlertDialogBuilder(this).setTitle("USB (adb tcpip)")
+            .setMessage(L.t("Sambungkan HP ke PC lewat USB (USB debugging aktif), lalu jalankan di PC:\n\nadb tcpip 5555\n\nSetelah itu tekan Sambungkan dan izinkan dialog debugging di HP (centang \"Selalu izinkan\"). Mode ini tidak memakai Wireless debugging, jadi tidak ada notifikasi wireless. Perlu diulang setelah HP restart."))
+            .setPositiveButton(L.t("Sambungkan")) { _, _ ->
+                toast(L.t("Menghubungkan…"))
+                Thread {
+                    val ok = Adb.connectUsb()
+                    runOnUiThread {
+                        toast(if (ok) L.t("ADB USB terhubung") else L.t("ADB USB gagal. Pastikan sudah menjalankan \"adb tcpip 5555\" dari PC, lalu izinkan dialog debugging."))
+                        if (ok) { TrailService.reload(this); ui.postDelayed({ refresh() }, 600) }
+                    }
+                }.start()
+            }
+            .setNegativeButton(L.t("Batal"), null).show()
     }
 
     private fun pairAdb() {
@@ -464,25 +657,68 @@ class MainActivity : AppCompatActivity() {
     private fun openOverlay() =
         startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
 
+    // ── Update dalam aplikasi ──
+
+    private fun showUpd(msg: String, bar: Int? = null, btn: String? = null, action: () -> Unit = {}) {
+        updBlock?.visibility = View.VISIBLE
+        updText.text = msg
+        updBar.visibility = if (bar == null) View.GONE else View.VISIBLE
+        if (bar != null) updBar.setProgressCompat(bar, true)
+        updBtn.visibility = if (btn == null) View.GONE else View.VISIBLE
+        if (btn != null) updBtn.text = btn
+        updAction = action
+    }
+
+    private fun mb(b: Long) = String.format(Locale.US, "%.1f MB", b / 1048576.0)
+
     private fun checkUpdate() {
+        if (downloading) return
         val repo = BuildConfig.REPO
         if (repo.isEmpty()) return toast(L.t("Cek update hanya aktif di APK dari GitHub Actions"))
         toast(L.t("Memeriksa…"))
         Thread {
             try {
-                val c = URL("https://api.github.com/repos/$repo/releases/latest").openConnection() as HttpURLConnection
-                c.connectTimeout = 8000; c.readTimeout = 8000
-                val j = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
-                val tag = j.getString("tag_name").removePrefix("v")
-                fun code(v: String) = v.split(".").map { it.toIntOrNull() ?: 0 }.let { p -> (0..2).fold(0) { a, i -> a * 1000 + p.getOrElse(i) { 0 } } }
+                val info = Updater.check(repo)
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
-                    if (code(tag) <= code(BuildConfig.VERSION_NAME)) toast(L.t("Sudah versi terbaru"))
-                    else MaterialAlertDialogBuilder(this).setTitle("Update: $tag")
-                        .setPositiveButton(L.t("Unduh")) { _, _ -> open(j.getString("html_url")) }
-                        .setNegativeButton(L.t("Nanti"), null).show()
+                    if (info == null) { updBlock?.visibility = View.GONE; toast(L.t("Sudah versi terbaru")) }
+                    else {
+                        showUpd("${L.t("Update tersedia")}: v${info.tag}", null, L.t("Unduh")) { startDownload(info) }
+                        MaterialAlertDialogBuilder(this).setTitle("Update: ${info.tag}")
+                            .setPositiveButton(L.t("Unduh")) { _, _ -> startDownload(info) }
+                            .setNegativeButton(L.t("Nanti"), null).show()
+                    }
                 }
             } catch (_: Exception) { runOnUiThread { toast(L.t("Gagal memeriksa update")) } }
+        }.start()
+    }
+
+    private fun startDownload(info: Updater.Info) {
+        if (downloading) return
+        if (info.apkUrl == null) { toast(L.t("Rilis tidak berisi APK")); return open(info.pageUrl) }
+        downloading = true
+        showUpd("${L.t("Mengunduh")} v${info.tag}… 0%", 0)
+        Thread {
+            try {
+                val f = Updater.download(this, info) { done, total ->
+                    runOnUiThread {
+                        val pct = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else 0
+                        val size = if (total > 0) "${mb(done)} / ${mb(total)}" else mb(done)
+                        showUpd("${L.t("Mengunduh")} v${info.tag}… $pct% ($size)", pct)
+                    }
+                }
+                runOnUiThread {
+                    downloading = false
+                    val install: () -> Unit = { if (!Updater.install(this, f)) toast(L.t("Izinkan pemasangan dari aplikasi ini, lalu tekan Pasang")) }
+                    showUpd("${L.t("Unduhan selesai")}: v${info.tag}", 100, L.t("Pasang"), install)
+                    if (!isFinishing && !isDestroyed) install()
+                }
+            } catch (t: Throwable) {
+                runOnUiThread {
+                    downloading = false
+                    showUpd("${L.t("Gagal mengunduh")}: ${t.message ?: t}", null, L.t("Unduh")) { startDownload(info) }
+                }
+            }
         }.start()
     }
 }

@@ -43,6 +43,18 @@ class TrailCanvasView(ctx: Context) : View(ctx) {
         invalidate()
     }
 
+    fun setTrail(t: GeezTrail, cfg: TrailConfig) {
+        fingers.clear()
+        newTrail = { t.create(density, cfg).also { it.ink = ink } }
+        invalidate()
+    }
+
+    /** Pasang jejak yang sedang diterapkan di Prefs (Geez Trail atau Special Trail). */
+    fun setActive(c: Context) {
+        if (Prefs.useGeez(c)) setTrail(Prefs.geez(c), Prefs.geezConfig(c))
+        else Prefs.trail(c).let { setTrail(it, Prefs.config(c, it)) }
+    }
+
     /** Koordinat dalam piksel LAYAR (bukan koordinat view); dari [TouchReader]. */
     fun pointer(action: Int, id: Int, screenX: Float, screenY: Float) {
         getLocationOnScreen(loc)

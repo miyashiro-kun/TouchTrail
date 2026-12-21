@@ -9,6 +9,17 @@ object Prefs {
     fun trail(c: Context): SpecialTrail = SpecialTrail.fromId(sp(c).getString("trail", null))
     fun setTrail(c: Context, t: SpecialTrail) { sp(c).edit().putString("trail", t.id).apply() }
 
+    /** Sumber jejak aktif: true = Geez Trail (tab Geez Trail), false = Special Trail (tab Trail). */
+    fun useGeez(c: Context) = sp(c).getBoolean("use_geez", false)
+    fun setUseGeez(c: Context, v: Boolean) { sp(c).edit().putBoolean("use_geez", v).apply() }
+
+    fun geez(c: Context): GeezTrail = GeezTrail.fromId(sp(c).getString("geez", null))
+    fun setGeez(c: Context, t: GeezTrail) { sp(c).edit().putString("geez", t.id).apply() }
+
+    /** Satu pengaturan (hue, panjang, pudar) dipakai bersama oleh semua Geez Trail. */
+    fun geezConfig(c: Context): TrailConfig = TrailConfig.decode(sp(c).getString("cfg_geez_all", null))
+    fun setGeezConfig(c: Context, cfg: TrailConfig) { sp(c).edit().putString("cfg_geez_all", cfg.encode()).apply() }
+
     fun config(c: Context, t: SpecialTrail): TrailConfig = TrailConfig.decode(sp(c).getString("cfg_" + t.id, null))
     fun setConfig(c: Context, t: SpecialTrail, cfg: TrailConfig) { sp(c).edit().putString("cfg_" + t.id, cfg.encode()).apply() }
 
