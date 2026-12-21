@@ -96,6 +96,23 @@ jobs:
             } >> "$GITHUB_ENV"
           fi
 
+      - name: Periksa keystore
+        env:
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD || env.TT_STORE_PASS }}
+          KS_ALIAS: ${{ secrets.KEY_ALIAS || env.TT_ALIAS }}
+        run: |
+          if ! OUT=$(keytool -list -keystore app/keystore/release.jks -storepass "$KS_PASS" 2>&1); then
+            echo "::error::Keystore tidak bisa dibuka: KEYSTORE_PASSWORD salah, atau KEYSTORE_BASE64 rusak/terpotong."
+            exit 1
+          fi
+          echo "Alias di keystore:"
+          echo "$OUT" | grep "PrivateKeyEntry" | cut -d, -f1
+          if ! echo "$OUT" | grep "PrivateKeyEntry" | cut -d, -f1 | grep -qxF "$KS_ALIAS"; then
+            echo "::error::KEY_ALIAS tidak cocok dengan alias di atas (huruf besar/kecil berpengaruh). Bila alias di atas tampil sebagai ***, berarti cocok."
+            exit 1
+          fi
+          echo "Alias cocok. Catatan: untuk keystore PKCS12, KEY_PASSWORD harus sama dengan KEYSTORE_PASSWORD."
+
       - name: Build Release APK
         env:
           VERSION_NAME: ${{ steps.ver.outputs.version }}
