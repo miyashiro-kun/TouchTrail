@@ -160,7 +160,11 @@ class MainActivity : AppCompatActivity() {
         if (savedInstanceState == null) splash()
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
     }
-    override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); out.putString("pick", pickFor?.id); out.putInt("tab", tab); out.putStringArray("slots", geezSlots.map { it.id }.toTypedArray()); out.putInt("slot", geezSlot) }
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("pick", pickFor?.id); outState.putInt("tab", tab)
+        outState.putStringArray("slots", geezSlots.map { it.id }.toTypedArray()); outState.putInt("slot", geezSlot)
+    }
     override fun onResume() { super.onResume(); if (dlBox != null) refreshDownloaded(); ui.post(poll); ui.post(demo); ui.post(demoGeez) }
     override fun onPause() { ui.removeCallbacksAndMessages(null); super.onPause() }
 
@@ -542,7 +546,7 @@ class MainActivity : AppCompatActivity() {
         private val img = ImageView(this@MainActivity).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         val canvas = TrailCanvasView(this@MainActivity).apply { releaseDelayMs = 300L }
 
-        lateinit var title: TextView
+        val title: TextView
         private var panel: View? = null
 
         fun closePanel() {

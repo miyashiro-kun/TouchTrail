@@ -122,9 +122,9 @@ class TrailCanvasView(ctx: Context) : View(ctx) {
         val now = SystemClock.uptimeMillis()
         var again = false
         for (f in fingers) {
-            if (!f.trail.isActive(now)) continue
+            if (!f.trail.isActive()) continue
             f.trail.draw(canvas, now)
-            if (f.trail.isActive(now)) again = true
+            if (f.trail.isActive()) again = true
         }
         if (again) postInvalidateOnAnimation()
     }

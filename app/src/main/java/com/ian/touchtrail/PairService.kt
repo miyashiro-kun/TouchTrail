@@ -41,6 +41,8 @@ class PairService : Service() {
     private fun show(text: String, input: Boolean) =
         getSystemService(NotificationManager::class.java).notify(2, note(text, input))
 
+    // pengganti API ini baru ada di Android 14, sedangkan aplikasi masih mendukung Android 8.1
+    @Suppress("DEPRECATION")
     private fun discover() {
         if (listener != null) return
         val l = object : NsdManager.DiscoveryListener {

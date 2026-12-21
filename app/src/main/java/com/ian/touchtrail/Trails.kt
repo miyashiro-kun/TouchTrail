@@ -131,7 +131,7 @@ abstract class Trail(protected val d: Float) {
     /** Hapus garis; partikel yang sudah terlanjur muncul dibiarkan padam sendiri. */
     fun clear() { strokes.clear(); releasedAt = -1L }
 
-    fun isActive(now: Long): Boolean = strokes.isNotEmpty() || hasLive()
+    fun isActive(): Boolean = strokes.isNotEmpty() || hasLive()
 
     fun draw(c: Canvas, now: Long) {
         val tn = mapT(now)
@@ -2492,10 +2492,10 @@ class GomuPythonTrail(d: Float) : Trail(d) {
     /** Ambil ulang goresan dengan jarak tetap [step] antar titik (titik terakhir tepat di jari); isi sx/sy, kembalikan jumlahnya. */
     private fun resample(p: ArrayList<Pt>): Int {
         val from = max(0, p.size - 2400)
-        var n = 0
         var cx = p[from].x
         var cy = p[from].y
-        sx[0] = cx; sy[0] = cy; n = 1
+        sx[0] = cx; sy[0] = cy
+        var n = 1
         var acc = 0f
         for (i in from + 1 until p.size) {
             val ex = p[i].x
