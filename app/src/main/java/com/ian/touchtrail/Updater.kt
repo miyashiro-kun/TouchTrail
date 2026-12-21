@@ -15,8 +15,26 @@ import java.net.URL
 object Updater {
     class Info(val tag: String, val pageUrl: String, val apkUrl: String?, val size: Long)
 
-    private fun code(v: String) = v.removePrefix("v").split(".").map { it.toIntOrNull() ?: 0 }
+    fun code(v: String) = v.removePrefix("v").split(".").map { it.toIntOrNull() ?: 0 }
         .let { p -> (0..2).fold(0) { a, i -> a * 1000 + p.getOrElse(i) { 0 } } }
+
+    private fun dir(ctx: Context) = File(ctx.filesDir, "updates").apply { mkdirs() }
+    fun fileFor(ctx: Context, tag: String) = File(dir(ctx), "TouchTrail-v$tag.apk")
+    fun tagOf(f: File) = f.name.removePrefix("TouchTrail-v").removeSuffix(".apk")
+
+    /** APK yang sudah diunduh dan lebih baru dari versi terpasang; yang sudah terpasang atau usang dihapus. */
+    fun downloaded(ctx: Context): List<File> {
+        val files = dir(ctx).listFiles { f -> f.name.startsWith("TouchTrail-v") && f.name.endsWith(".apk") } ?: return emptyList()
+        val (keep, old) = files.partition { code(tagOf(it)) > code(BuildConfig.VERSION_NAME) }
+        old.forEach { it.delete() }
+        return keep.sortedByDescending { code(tagOf(it)) }
+    }
+
+    /** true bila APK rilis ini sudah ada utuh, jadi tidak perlu diunduh lagi. */
+    fun isReady(ctx: Context, info: Info): Boolean {
+        val f = fileFor(ctx, info.tag)
+        return f.exists() && (info.size <= 0 || f.length() == info.size)
+    }
 
     /** Null bila sudah versi terbaru. */
     fun check(repo: String): Info? {
@@ -39,9 +57,8 @@ object Updater {
 
     /** Unduh ke cache. [progress] dipanggil dengan (byte terunduh, total; total 0 bila tidak diketahui). */
     fun download(ctx: Context, info: Info, progress: (Long, Long) -> Unit): File {
-        val dir = File(ctx.cacheDir, "updates").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
-        val out = File(dir, "TouchTrail-v${info.tag}.apk")
-        val tmp = File(dir, "download.tmp")
+        val out = fileFor(ctx, info.tag)
+        val tmp = File(dir(ctx), "download.tmp")
         val c = URL(info.apkUrl).openConnection() as HttpURLConnection
         c.connectTimeout = 10000; c.readTimeout = 15000
         if (c.responseCode !in 200..299) throw java.io.IOException("HTTP ${c.responseCode}")

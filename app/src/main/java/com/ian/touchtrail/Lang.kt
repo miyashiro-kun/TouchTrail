@@ -88,6 +88,8 @@ object L {
         "Pasang update" to arrayOf("Install update", "アップデートをインストール"),
         "Rilis tidak berisi APK" to arrayOf("Release has no APK", "リリースにAPKがありません"),
         "Pasang" to arrayOf("Install", "インストール"),
+        "Terunduh" to arrayOf("Downloaded", "ダウンロード済み"),
+        "Hapus" to arrayOf("Delete", "削除"),
         "Pairing ditolak" to arrayOf("Pairing rejected", "ペア設定が拒否されました"),
         "Gagal, coba lagi dengan kode baru." to arrayOf("Failed, try again with a new code.", "失敗。新しいコードで再試行してください。"),
         "Ganti show tap mu" to arrayOf("Change your show taps", "タップ表示を変えよう"),
