@@ -59,6 +59,8 @@ object L {
         "Cat Air" to arrayOf("Watercolor", "水彩"),
         "Kapur" to arrayOf("Chalk", "チョーク"),
         "Equalizer" to arrayOf("Equalizer", "イコライザー"),
+        "Equalizer ikuti musik" to arrayOf("Equalizer follows music", "イコライザーを音楽に連動"),
+        "Izin audio ditolak" to arrayOf("Audio permission denied", "音声の権限が拒否されました"),
         "Kaca Retak" to arrayOf("Cracked Glass", "ひび割れガラス"),
         "Pita Satin" to arrayOf("Satin Ribbon", "サテンリボン"),
         "Kupu-kupu" to arrayOf("Butterflies", "蝶"),

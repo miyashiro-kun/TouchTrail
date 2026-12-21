@@ -76,6 +76,12 @@ object Updater {
             }
             progress(done, total)
         } }
+        // unduhan terputus: jangan sampai APK tidak utuh masuk daftar "Terunduh"
+        val expected = if (info.size > 0) info.size else total
+        if (expected > 0 && tmp.length() != expected) {
+            tmp.delete()
+            throw java.io.IOException("${tmp.name}: unduhan tidak lengkap")
+        }
         if (!tmp.renameTo(out)) throw java.io.IOException("rename")
         return out
     }

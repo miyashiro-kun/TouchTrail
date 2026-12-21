@@ -35,6 +35,10 @@ object Prefs {
     fun sound(c: Context) = sp(c).getBoolean("sound", false)
     fun setSound(c: Context, v: Boolean) { sp(c).edit().putBoolean("sound", v).apply() }
 
+    /** Equalizer Trail mengikuti musik yang sedang diputar. Butuh izin RECORD_AUDIO. */
+    fun musicEq(c: Context) = sp(c).getBoolean("music_eq", false)
+    fun setMusicEq(c: Context, v: Boolean) { sp(c).edit().putBoolean("music_eq", v).apply() }
+
     /** true bila Show taps bawaan tadi menyala lalu kami matikan (supaya bisa dikembalikan). */
     fun weDisabledTaps(c: Context) = sp(c).getBoolean("we_disabled_taps", false)
     fun setWeDisabledTaps(c: Context, v: Boolean) { sp(c).edit().putBoolean("we_disabled_taps", v).apply() }

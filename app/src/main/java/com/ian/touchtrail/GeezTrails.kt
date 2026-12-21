@@ -1748,7 +1748,7 @@ class ChalkTrail(d: Float) : Trail(d) {
 
 class EqualizerTrail(d: Float) : Trail(d) {
     override val fadeMs = 250L
-    private class Bar(val x: Float, val y: Float, val born: Long, val amp: Float, val phase: Float, val hue: Float)
+    private class Bar(val x: Float, val y: Float, val born: Long, val amp: Float, val phase: Float, val hue: Float, val band: Int)
     private val bars = ArrayList<Bar>()
     private var lastX = 0f
     private var lastY = 0f
@@ -1760,7 +1760,8 @@ class EqualizerTrail(d: Float) : Trail(d) {
     override fun onAdd(x: Float, y: Float, t: Long, first: Boolean) {
         if (!first && hypot(x - lastX, y - lastY) < 11f * d) return
         lastX = x; lastY = y
-        bars.add(Bar(x, y, t, (22f + rnd() * 26f) * d, rnd() * 6.28f, (n++ * 14f) % 360f))
+        bars.add(Bar(x, y, t, (22f + rnd() * 26f) * d, rnd() * 6.28f, (n * 14f) % 360f, n % MusicLevel.BANDS))
+        n++
         if (bars.size > 60) bars.removeAt(0)
     }
 
@@ -1773,7 +1774,9 @@ class EqualizerTrail(d: Float) : Trail(d) {
             val p = age / life
             val pop = (age / 120f).coerceIn(0f, 1f)
             val al = if (p > 0.6f) (1f - p) / 0.4f else 1f
-            val h = b.amp * pop * (0.35f + 0.65f * kotlin.math.abs(sin(age * 0.012f + b.phase)))
+            val music = MusicLevel.level(b.band)
+            val h = pop * if (music != null) (8f + 88f * music) * d
+                else b.amp * (0.35f + 0.65f * kotlin.math.abs(sin(age * 0.012f + b.phase)))
             hsv[0] = b.hue
             line.color = withAlpha(Color.HSVToColor(hsv), al)
             c.drawLine(b.x, b.y - h / 2f, b.x, b.y + h / 2f, line)

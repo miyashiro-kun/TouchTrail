@@ -83,6 +83,17 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
+    private var musicSwitch: MaterialSwitch? = null
+    private val audioPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) setMusicEq(true)
+        else { musicSwitch?.isChecked = false; toast(L.t("Izin audio ditolak")) }
+    }
+
+    private fun setMusicEq(on: Boolean) {
+        Prefs.setMusicEq(this, on)
+        MusicLevel.enabled = on
+    }
+
     private val poll = object : Runnable {
         override fun run() { refresh(); ui.postDelayed(this, 1000) }
     }
@@ -635,6 +646,19 @@ class MainActivity : AppCompatActivity() {
         toggle(L.t("Sembunyikan Show taps bawaan"), R.drawable.ic_hide, Prefs.hideTaps(this)) { Prefs.setHideTaps(this, it) }
         toggle(L.t("Pulihkan Show taps saat mati"), R.drawable.ic_restore, Prefs.restoreTaps(this)) { Prefs.setRestoreTaps(this, it) }
         toggle(L.t("Suara \"ehe\" (Paimon)"), R.drawable.ic_sound, Prefs.sound(this)) { Prefs.setSound(this, it) }
+
+        // tidak memakai toggle() karena perlu meminta izin dulu
+        val music = MaterialSwitch(this).apply {
+            text = L.t("Equalizer ikuti musik"); textSize = 16f; minHeight = dp(68); setPadding(dp(16), 0, dp(16), 0)
+            icon(this, R.drawable.ic_sound)
+            isChecked = Prefs.musicEq(this@MainActivity) && MusicLevel.allowed(this@MainActivity)
+            setOnCheckedChangeListener { _, on ->
+                if (on && !MusicLevel.allowed(this@MainActivity)) audioPermission.launch(Manifest.permission.RECORD_AUDIO)
+                else setMusicEq(on)
+            }
+        }
+        musicSwitch = music
+        col.addView(music, lp())
 
         col.addView(text(L.t("Lainnya"), 14f, color(M.attr.colorOnSurfaceVariant)), lp(20))
         val box = column().apply { background = shape(color(M.attr.colorSecondaryContainer), 24) }

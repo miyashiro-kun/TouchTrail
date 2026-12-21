@@ -8,6 +8,7 @@ class TapApp : Application() {
     override fun onCreate() {
         super.onCreate()
         L.init(this)
+        MusicLevel.init(this)
         Adb.init(this)
         PaimonAssets.init(this)
         JellyAssets.init(this)
