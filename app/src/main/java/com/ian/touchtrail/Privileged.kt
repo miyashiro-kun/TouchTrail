@@ -21,7 +21,7 @@ object Privileged {
         Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
     } catch (_: Throwable) { false }
 
-    /** Jalankan [cmd] lewat `sh -c`. Shizuku dicoba dulu, lalu su. Null bila keduanya tidak tersedia. */
+    /** Jalankan [cmd]. Urutan: Shizuku, ADB bawaan, lalu su. Null bila tidak ada yang tersedia. */
     fun start(cmd: String): Process? {
         if (shizukuGranted()) {
             try {
@@ -34,6 +34,7 @@ object Privileged {
                 if (p != null) return p
             } catch (t: Throwable) { lastError = "Shizuku: ${t.cause ?: t}" }
         }
+        Adb.shell(cmd)?.let { return it }
         return try { Runtime.getRuntime().exec(arrayOf("su", "-c", cmd)) } catch (_: Throwable) { null }
     }
 

@@ -95,8 +95,8 @@ class TouchReader(
             main.post { onTouch(MotionEvent.ACTION_CANCEL, -1, 0f, 0f) }
             try { p.destroy() } catch (_: Throwable) { }
             if (!stopped) {
-                val shizuku = if (Privileged.shizukuRunning()) "Shizuku masih jalan." else "Shizuku berhenti."
-                lost = "Terputus: $shizuku $error $lastOther"
+                val via = if (Privileged.shizukuGranted()) "Shizuku." else if (Adb.paired) "ADB." else "root."
+                lost = "Terputus: $via $error $lastOther"
                 status("$lost Mencoba lagi...")
                 // putus terlalu cepat: daftar perangkat mungkin sudah berubah, deteksi ulang
                 if (SystemClock.uptimeMillis() - began < 2000L) {

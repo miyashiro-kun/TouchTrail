@@ -154,6 +154,7 @@ class MainActivity : AppCompatActivity() {
         toggle("Suara \"ehe\" saat jari lepas (Paimon Trail)", Prefs.sound(this)) { Prefs.setSound(this, it) }
         col.addView(sw, lp(16))
         fun item(s: String, click: () -> Unit) = col.addView(button(s, 0x40000000, click), lp(10))
+        item("Hubungkan ADB (tanpa Shizuku)") { pairAdb() }
         item("Buka Opsi Developer") {
             try { startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
             catch (_: Exception) { toast("Opsi Developer belum aktif") }
@@ -167,7 +168,7 @@ class MainActivity : AppCompatActivity() {
             dialog("Tentang", "Custom Tap Trail ${BuildConfig.VERSION_NAME}\nPengganti Show taps dengan jejak sentuhan. Jejak berasal dari Geez Launcher.\nLisensi GPL-3.0.")
         }
         item("Kredit library") {
-            dialog("Kredit library", "AndroidX Core, AppCompat, RecyclerView (Apache 2.0)\nMaterial Components for Android (Apache 2.0)\nKotlin (Apache 2.0)\nShizuku API oleh RikkaApps (MIT)\nData kartu: YGOPRODeck\nGambar belakang kartu: Yugipedia/Fandom")
+            dialog("Kredit library", "AndroidX Core, AppCompat, RecyclerView (Apache 2.0)\nMaterial Components for Android (Apache 2.0)\nKotlin (Apache 2.0)\nShizuku API oleh RikkaApps (MIT)\nlibadb-android dan sun-security-android oleh Muntashir Al-Islam\nConscrypt (Apache 2.0)\nData kartu: YGOPRODeck\nGambar belakang kartu: Yugipedia/Fandom")
         }
         val settings = ScrollView(this).apply { addView(col) }
 
@@ -303,6 +304,16 @@ class MainActivity : AppCompatActivity() {
         ui.postDelayed({ refresh() }, 600)
     }
 
+    private fun pairAdb() {
+        if (Build.VERSION.SDK_INT < 30) return toast("Butuh Android 11 ke atas")
+        if (!getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())
+            return toast("Izinkan notifikasi Touch Trail dulu")
+        startForegroundService(Intent(this, PairService::class.java))
+        toast("Nyalakan Wireless debugging, lalu pilih Pair with pairing code")
+        try { startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
+        catch (_: Exception) { toast("Aktifkan Opsi Developer dulu") }
+    }
+
     private fun openOverlay() =
         startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
 
@@ -320,6 +331,8 @@ class MainActivity : AppCompatActivity() {
             Privileged.shizukuRunning() -> "Beri izin Shizuku" to {
                 try { Shizuku.requestPermission(100) } catch (_: Throwable) { }
             }
+            Adb.paired -> (if (TrailService.running) "Trail: ${TrailService.status}" else "ADB siap, tekan Terapkan") to {}
+            Build.VERSION.SDK_INT >= 30 -> "Hubungkan ADB" to { pairAdb() }
             shizuku != null -> "Buka Shizuku" to { startActivity(shizuku) }
             else -> "Unduh Shizuku" to { open("https://shizuku.rikka.app/download/") }
         }
