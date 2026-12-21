@@ -15,7 +15,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.R as M
 import com.google.android.material.bottomnavigation.BottomNavigationView
-import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -62,7 +61,7 @@ class MainActivity : AppCompatActivity() {
                 val n = step++ % 90
                 val p = n / 55f
                 val x = c.width * (0.15f + 0.7f * p)
-                val y = c.height * (0.32f + 0.1f * sin(p * 2 * PI).toFloat())
+                val y = c.height * ((if (cards[front].panelOpen) 0.12f else 0.32f) + 0.07f * sin(p * 2 * PI).toFloat())
                 if (n <= 55) c.demo(when (n) { 0 -> MotionEvent.ACTION_DOWN; 55 -> MotionEvent.ACTION_CANCEL; else -> MotionEvent.ACTION_MOVE }, x, y)
             }
             ui.postDelayed(this, 16)
@@ -114,6 +113,15 @@ class MainActivity : AppCompatActivity() {
         }
         trailPage.addView(stack, LinearLayout.LayoutParams(-1, 0, 1f).apply { setMargins(0, dp(20), 0, dp(28)) })
         home = trailPage
+        stack.addOnLayoutChangeListener { v, _, t, _, b, _, oldT, _, oldB ->
+            if (b - t != oldB - oldT) v.post {
+                cards.forEach { c ->
+                    c.box.layoutParams = (c.box.layoutParams as FrameLayout.LayoutParams).apply {
+                        height = ((b - t) * 0.7f).toInt(); gravity = Gravity.CENTER
+                    }
+                }
+            }
+        }
         arrange(false)
 
         val settings = settingsPage()
@@ -132,20 +140,39 @@ class MainActivity : AppCompatActivity() {
         return root
     }
 
-    /** Posisi tiap kartu relatif terhadap kartu depan (melingkar): kiri dan kanan mengintip di belakang. */
-    private fun arrange(animate: Boolean) {
+    /** Kartu depan diam; kartu dari tumpukan belakang maju menimpanya. */
+    private fun arrange(animate: Boolean, previous: Int = front) {
         val n = trails.size
         cards.forEachIndexed { i, c ->
             var d = (i - front + n) % n
             if (d > n / 2) d -= n
             val far = abs(d)
+            c.closePanel()
+            c.box.animate().cancel()
             c.box.visibility = if (far <= 2) View.VISIBLE else View.INVISIBLE
-            c.box.translationZ = dp(10 - far * 3).toFloat()
-            if (d != 0) c.canvas.setTrail(c.trail, Prefs.config(this, c.trail)) // hentikan animasi kartu belakang
-            c.box.animate().translationX(dp(26 * d).toFloat()).scaleX(1f - far * 0.08f).scaleY(1f - far * 0.08f)
-                .setDuration(if (animate) 260L else 0L).start()
+            val moved = animate && previous != front
+            // kartu depan lama tetap di tengah sampai tertutup, baru mundur
+            val leaving = moved && i == previous
+            c.box.translationZ = dp(if (leaving) 8 else 10 - far * 3).toFloat()
+            if (d != 0) c.canvas.setTrail(c.trail, Prefs.config(this, c.trail))
+            val scale = 1f - far * 0.08f
+            c.box.animate().translationX(dp(26 * d).toFloat()).scaleX(scale).scaleY(scale)
+                .setStartDelay(if (leaving) 220L else 0L).setDuration(if (animate) 380L else 0L)
+                .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
+            c.title.animate().cancel()
+            c.title.alpha = 1f; c.title.translationY = 0f
+            if (moved && d == 0) {
+                c.title.alpha = 0f; c.title.translationY = dp(36).toFloat()
+                c.title.animate().alpha(1f).translationY(0f).setStartDelay(120L).setDuration(360L).start()
+            }
         }
         step = 0
+    }
+
+    private fun go(to: Int) {
+        val previous = front
+        front = (to + trails.size) % trails.size
+        arrange(true, previous)
     }
 
     private inner class Card(val trail: SpecialTrail) {
@@ -153,12 +180,35 @@ class MainActivity : AppCompatActivity() {
         private val img = ImageView(this@MainActivity).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         val canvas = TrailCanvasView(this@MainActivity).apply { releaseDelayMs = 300L }
 
+        lateinit var title: TextView
+        private var panel: View? = null
+
+        fun closePanel() {
+            val v = panel ?: return
+            panel = null
+            v.animate().translationY(v.height.toFloat()).setDuration(220L).withEndAction { box.removeView(v) }.start()
+            if (trail == Prefs.trail(this@MainActivity)) TrailService.reload(this@MainActivity)
+        }
+
+        /** Lembar pengaturan yang muncul di DALAM kartu. */
+        fun togglePanel() {
+            if (panel != null) return closePanel()
+            val v = panelView(trail, ::closePanel)
+            panel = v
+            box.addView(v, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+            v.translationY = box.height.toFloat()
+            v.animate().translationY(0f).setDuration(300L).start()
+            step = 0
+        }
+
+        val panelOpen get() = panel != null
+
         init {
             box.background = shape(color(M.attr.colorSurfaceInverse), 24)
             box.clipToOutline = true
             box.addView(img, FrameLayout.LayoutParams(-1, -1))
             box.addView(canvas, FrameLayout.LayoutParams(-1, -1))
-            val title = text(trail.title, 22f, color(M.attr.colorOnSurfaceInverse))
+            title = text(trail.title, 22f, color(M.attr.colorOnSurfaceInverse))
             title.setPadding(dp(20), dp(40), dp(20), dp(20))
             val base = color(M.attr.colorSurfaceInverse)
             title.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(base and 0x00FFFFFF, base))
@@ -182,65 +232,66 @@ class MainActivity : AppCompatActivity() {
 
         private fun gestures() {
             var startX = 0f
-            var dragging = false
+            var swiped = false
             val detector = GestureDetector(this@MainActivity, object : GestureDetector.SimpleOnGestureListener() {
                 override fun onDown(e: MotionEvent) = true
                 override fun onSingleTapUp(e: MotionEvent): Boolean {
-                    if (front == trail.ordinal) sheet(trail) else { front = trail.ordinal; arrange(true) }
+                    if (!swiped) { if (front == trail.ordinal) togglePanel() else go(trail.ordinal) }
                     return true
                 }
-                override fun onLongPress(e: MotionEvent) { if (front == trail.ordinal) pickImage(trail) }
-            })
-            box.setOnTouchListener { v, e ->
-                detector.onTouchEvent(e)
-                val dx = e.rawX - startX
-                when (e.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> { startX = e.rawX; dragging = false }
-                    MotionEvent.ACTION_MOVE -> if (front == trail.ordinal && (dragging || abs(dx) > dp(12))) {
-                        dragging = true; v.translationX = dx
-                    }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (dragging) {
-                        if (e.actionMasked == MotionEvent.ACTION_UP && abs(dx) > dp(70))
-                            front = (front + (if (dx < 0) 1 else -1) + trails.size) % trails.size
-                        arrange(true)
-                    }
+                override fun onLongPress(e: MotionEvent) {
+                    if (!swiped && front == trail.ordinal && !panelOpen) pickImage(trail)
                 }
+            })
+            box.setOnTouchListener { _, e ->
+                if (e.actionMasked == MotionEvent.ACTION_DOWN) { startX = e.rawX; swiped = false }
+                val dx = e.rawX - startX
+                if (abs(dx) > dp(16)) swiped = true
+                detector.onTouchEvent(e)
+                if (e.actionMasked == MotionEvent.ACTION_UP && abs(dx) > dp(40)) go(front + if (dx < 0) 1 else -1)
                 true
             }
         }
     }
 
-    private fun sheet(t: SpecialTrail) {
-        val dialog = BottomSheetDialog(this)
-        val col = column().apply { setPadding(dp(24), dp(24), dp(24), dp(24)) }
-        col.addView(text(t.title, 22f))
+    private fun panelView(t: SpecialTrail, close: () -> Unit): View {
+        val col = column().apply { setPadding(dp(12), dp(10), dp(12), dp(10)); isClickable = true }
+        col.addView(text(t.title, 16f).apply { setPadding(dp(8), 0, 0, 0) })
         var cfg = Prefs.config(this, t)
         fun save(c: TrailConfig) { cfg = c; Prefs.setConfig(this, t, c); cards[t.ordinal].canvas.setTrail(t, c) }
         fun slider(title: String, from: Float, to: Float, step: Float, v: Float, change: (Float) -> Unit) {
-            col.addView(text(title, 14f), lp(8))
-            col.addView(Slider(this).apply {
+            val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+            row.addView(text(title, 12f).apply { setPadding(dp(8), 0, 0, 0) }, LinearLayout.LayoutParams(dp(72), -2))
+            row.addView(Slider(this).apply {
                 valueFrom = from; valueTo = to; stepSize = step
                 value = (from + ((v - from) / step).roundToInt() * step).coerceIn(from, to)
                 addOnChangeListener { _, x, user -> if (user) change(x) }
-            }, lp())
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            col.addView(row, lp())
         }
         slider("Ukuran", 0.5f, 2f, 0.05f, cfg.size) { save(cfg.copy(size = it)) }
         if (t == SpecialTrail.YUGIOH) col.addView(MaterialSwitch(this).apply {
-            text = "Aura atribut kartu"; isChecked = cfg.aura
+            text = "Aura kartu"; isChecked = cfg.aura; setPadding(dp(8), 0, dp(8), 0)
             setOnCheckedChangeListener { _, on -> save(cfg.copy(aura = on)) }
-        }, lp(8))
+        }, lp())
         else slider("Hue", 0f, 359f, 1f, cfg.hue.toFloat()) { save(cfg.copy(hue = it.roundToInt())) }
         slider("Panjang", 0.5f, 2f, 0.05f, cfg.length) { save(cfg.copy(length = it)) }
-        slider("Waktu pudar", 0.5f, 2f, 0.05f, cfg.fade) { save(cfg.copy(fade = it)) }
-        col.addView(MaterialButton(this).apply { text = "Terapkan"; setOnClickListener { applyTrail(t); dialog.dismiss() } }, lp(12))
-        col.addView(MaterialButton(this, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
-            text = "Ganti gambar kartu"; setOnClickListener { dialog.dismiss(); pickImage(t) }
-        }, lp())
-        dialog.setOnDismissListener { if (t == Prefs.trail(this)) TrailService.reload(this) }
-        dialog.setContentView(ScrollView(this).apply { addView(col) })
-        dialog.behavior.skipCollapsed = true
-        dialog.behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
-        dialog.show()
+        slider("Pudar", 0.5f, 2f, 0.05f, cfg.fade) { save(cfg.copy(fade = it)) }
+        val buttons = LinearLayout(this)
+        buttons.addView(MaterialButton(this, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
+            text = "Gambar"; setOnClickListener { close(); pickImage(t) }
+        })
+        buttons.addView(MaterialButton(this).apply {
+            text = "Terapkan"; setOnClickListener { applyTrail(t); close() }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        col.addView(buttons, lp(4))
+        return ScrollView(this).apply {
+            val r = dp(24).toFloat()
+            background = GradientDrawable().apply {
+                setColor(color(M.attr.colorSurface)); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            }
+            addView(col)
+        }
     }
 
     // ── Pengaturan ──
