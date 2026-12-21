@@ -156,6 +156,7 @@ class MainActivity : AppCompatActivity() {
         geezSel = geezSlots[geezSlot]
         setContentView(buildUi())
         onBackPressedDispatcher.addCallback(this, geezBack)
+        showCrashReport()
         if (savedInstanceState == null) splash()
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
     }
@@ -724,6 +725,13 @@ class MainActivity : AppCompatActivity() {
         musicStatus = text("", 12f, color(M.attr.colorOnSurfaceVariant)).apply { setPadding(dp(56), 0, dp(16), 0) }
         col.addView(musicStatus, lp())
 
+        col.addView(MaterialSwitch(this).apply {
+            text = L.t("Rekam log"); textSize = 16f; minHeight = dp(68); setPadding(dp(16), 0, dp(16), 0)
+            icon(this, R.drawable.ic_info)
+            isChecked = LogRecorder.enabled(this@MainActivity)
+            setOnCheckedChangeListener { _, on -> LogRecorder.setEnabled(this@MainActivity, on) }
+        }, lp())
+
         col.addView(text(L.t("Lainnya"), 14f, color(M.attr.colorOnSurfaceVariant)), lp(20))
         val box = column().apply { background = shape(color(M.attr.colorSecondaryContainer), 24) }
         fun row(s: String, res: Int, click: () -> Unit) {
@@ -765,6 +773,7 @@ class MainActivity : AppCompatActivity() {
         dlBox = column().apply { setPadding(dp(20), 0, dp(20), dp(8)); visibility = View.GONE }
         box.addView(dlBox, lp())
         refreshDownloaded()
+        row(L.t("Lihat log"), R.drawable.ic_code) { showLog() }
         row(L.t("Tentang"), R.drawable.ic_info) {
             dialog(L.t("Tentang"), "Custom Tap Trail ${BuildConfig.VERSION_NAME}\n" + L.t("Pengganti Show taps dengan jejak sentuhan. Jejak berasal dari Geez Launcher.\nLisensi GPL-3.0."))
         }
@@ -773,6 +782,31 @@ class MainActivity : AppCompatActivity() {
         }
         col.addView(box, lp(8))
         return ScrollView(this).apply { addView(col) }
+    }
+
+    private fun showCrashReport() {
+        val report = CrashLog.take(this) ?: return
+        MaterialAlertDialogBuilder(this).setTitle(L.t("Aplikasi sempat crash")).setMessage(report)
+            .setPositiveButton(L.t("Salin")) { _, _ ->
+                getSystemService(android.content.ClipboardManager::class.java)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("crash", report))
+            }
+            .setNegativeButton(L.t("Tutup"), null).show()
+    }
+
+    private fun showLog() {
+        val log = LogRecorder.read(this)
+        if (log.isBlank()) return toast(L.t("Log masih kosong. Nyalakan Rekam log dulu."))
+        MaterialAlertDialogBuilder(this).setTitle("Log").setMessage(log.takeLast(4000))
+            .setPositiveButton(L.t("Bagikan")) { _, _ ->
+                startActivity(Intent.createChooser(
+                    Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, log), "Log"))
+            }
+            .setNegativeButton(L.t("Salin")) { _, _ ->
+                getSystemService(android.content.ClipboardManager::class.java)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("log", log))
+            }
+            .setNeutralButton(L.t("Hapus")) { _, _ -> LogRecorder.clear(this) }.show()
     }
 
     private fun dialog(title: String, msg: String) {
@@ -912,7 +946,7 @@ class MainActivity : AppCompatActivity() {
         // jangan force close: tampilkan penyebabnya supaya bisa dilaporkan
         try {
             if (!Updater.install(this, f)) toast(L.t("Izinkan pemasangan dari aplikasi ini, lalu tekan Pasang"))
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             dialog(L.t("Gagal memasang"), e.toString())
         }
     }

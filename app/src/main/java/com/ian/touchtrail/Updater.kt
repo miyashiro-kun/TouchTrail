@@ -88,6 +88,7 @@ object Updater {
 
     /** false bila pengguna harus memberi izin "pasang dari aplikasi ini" dulu (halaman izin sudah dibuka). */
     fun install(ctx: Context, apk: File): Boolean {
+        android.util.Log.i(LogRecorder.TAG, "Pasang ${apk.name}, ${apk.length()} byte")
         if (Build.VERSION.SDK_INT >= 26 && !ctx.packageManager.canRequestPackageInstalls()) {
             ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

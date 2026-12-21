@@ -3,12 +3,15 @@ package com.ian.touchtrail
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.media.audiofx.Visualizer
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.ln
+import kotlin.math.sin
 
 /**
  * Level musik yang sedang diputar, per pita frekuensi, untuk Equalizer Trail. Membaca campuran keluaran audio
@@ -28,6 +31,8 @@ object MusicLevel {
     private var lastSound = 0L
     private var failedAt = 0L
     private var error = ""
+    private var playing = false
+    private var lastCheck = 0L
 
     var enabled = false
         set(v) { field = v; if (!v) release() }
@@ -44,7 +49,7 @@ object MusicLevel {
         if (!enabled) return null
         val now = SystemClock.uptimeMillis()
         lastUse = now
-        val v = vis ?: open(now) ?: return null
+        val v = vis ?: open(now) ?: return simple(band, now)
         if (now - lastPoll >= 30L) {
             lastPoll = now
             try { if (v.getFft(buf) == Visualizer.SUCCESS) read(now) } catch (_: Throwable) { release(); failedAt = now }
@@ -52,12 +57,21 @@ object MusicLevel {
         return if (now - lastSound < 1500L) levels[band % BANDS] else null
     }
 
+    /** Cadangan bila Visualizer ditolak HP: hanya tahu ada musik atau tidak, geraknya tidak mengikuti irama. */
+    private fun simple(band: Int, now: Long): Float? {
+        if (now - lastCheck >= 200L) {
+            lastCheck = now
+            playing = app?.getSystemService(AudioManager::class.java)?.isMusicActive == true
+        }
+        return if (playing) 0.25f + 0.7f * abs(sin((now % 100_000L) * 0.006f + band * 1.7f)) else null
+    }
+
     /** Untuk ditampilkan di Pengaturan, supaya ketahuan bila HP tidak bisa membaca audio. */
     fun status(): String {
         if (!enabled) return L.t("Mati")
         level(0)
         return when {
-            vis == null -> "${L.t("Tidak bisa membaca audio")}: $error"
+            vis == null -> "${L.t("Irama tidak terbaca, memakai mode sederhana")} ($error)"
             SystemClock.uptimeMillis() - lastSound < 1500L -> L.t("Musik terbaca")
             else -> L.t("Belum ada sinyal musik. Putar musik untuk mengetes.")
         }

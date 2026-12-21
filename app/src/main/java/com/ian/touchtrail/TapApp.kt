@@ -7,6 +7,8 @@ import com.google.android.material.color.DynamicColors
 class TapApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        CrashLog.install(this)
+        LogRecorder.start(this)
         L.init(this)
         MusicLevel.init(this)
         Adb.init(this)
