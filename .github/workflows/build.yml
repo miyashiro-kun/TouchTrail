@@ -106,19 +106,28 @@ jobs:
             exit 1
           fi
           echo "Alias di keystore:"
-          echo "$OUT" | grep "PrivateKeyEntry" | cut -d, -f1
-          if ! echo "$OUT" | grep "PrivateKeyEntry" | cut -d, -f1 | grep -qxF "$KS_ALIAS"; then
-            echo "::error::KEY_ALIAS tidak cocok dengan alias di atas (huruf besar/kecil berpengaruh). Bila alias di atas tampil sebagai ***, berarti cocok."
+          ALIASES=$(echo "$OUT" | grep "PrivateKeyEntry" | cut -d, -f1 || true)
+          echo "$ALIASES"
+          # Buang spasi, baris baru, dan tanda kutip yang tidak sengaja ikut tersalin
+          WANT=$(printf '%s' "$KS_ALIAS" | tr -d '[:space:]"'\''')
+          if [ -n "$WANT" ] && echo "$ALIASES" | grep -qixF "$WANT"; then
+            ALIAS="$WANT"
+          elif [ "$(echo "$ALIASES" | grep -c .)" -eq 1 ]; then
+            ALIAS="$ALIASES"
+            echo "::warning::Secret KEY_ALIAS tidak cocok (panjang ${#KS_ALIAS}). Memakai satu-satunya alias di keystore."
+          else
+            echo "::error::KEY_ALIAS tidak cocok dan keystore tidak berisi tepat satu kunci."
             exit 1
           fi
-          echo "Alias cocok. Catatan: untuk keystore PKCS12, KEY_PASSWORD harus sama dengan KEYSTORE_PASSWORD."
+          echo "TT_SIGN_ALIAS=$ALIAS" >> "$GITHUB_ENV"
+          echo "Alias dipakai. Catatan: untuk keystore PKCS12, KEY_PASSWORD harus sama dengan KEYSTORE_PASSWORD."
 
       - name: Build Release APK
         env:
           VERSION_NAME: ${{ steps.ver.outputs.version }}
           KEYSTORE_PATH: ${{ github.workspace }}/app/keystore/release.jks
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || env.TT_STORE_PASS }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS || env.TT_ALIAS }}
+          KEY_ALIAS: ${{ env.TT_SIGN_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || env.TT_KEY_PASS }}
         run: gradle assembleRelease --no-daemon --stacktrace
 
