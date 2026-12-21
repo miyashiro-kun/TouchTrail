@@ -23,6 +23,7 @@ import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.navigation.NavigationBarView
 import com.google.android.material.radiobutton.MaterialRadioButton
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.chip.Chip
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
@@ -47,7 +48,11 @@ class MainActivity : AppCompatActivity() {
 
     // ── Geez Trail ──
     private val geezAll = GeezTrail.values()
-    private lateinit var geezSel: GeezTrail
+    private lateinit var geezSel: GeezTrail            // trail milik slot jari yang sedang dipilih
+    private val geezSlots = ArrayList<GeezTrail>()     // indeks 0 = jari pertama
+    private var geezSlot = 0
+    private lateinit var geezChips: LinearLayout
+    private var musicStatus: TextView? = null
     private lateinit var geezCanvas: TrailCanvasView
     private lateinit var geezTitle: TextView
     private lateinit var geezApply: MaterialButton
@@ -92,6 +97,8 @@ class MainActivity : AppCompatActivity() {
     private fun setMusicEq(on: Boolean) {
         Prefs.setMusicEq(this, on)
         MusicLevel.enabled = on
+        musicSwitch?.isChecked = on
+        TrailService.reload(this)
     }
 
     private val poll = object : Runnable {
@@ -143,13 +150,16 @@ class MainActivity : AppCompatActivity() {
         pickFor = trails.firstOrNull { it.id == savedInstanceState?.getString("pick") }
         front = Prefs.trail(this).ordinal
         tab = savedInstanceState?.getInt("tab") ?: 1
-        geezSel = GeezTrail.fromId(savedInstanceState?.getString("geez") ?: Prefs.geez(this).id)
+        savedInstanceState?.getStringArray("slots")?.forEach { geezSlots.add(GeezTrail.fromId(it)) }
+        if (geezSlots.isEmpty()) { geezSlots.add(Prefs.geez(this)); geezSlots.addAll(Prefs.geezExtra(this)) }
+        geezSlot = (savedInstanceState?.getInt("slot") ?: 0).coerceIn(0, geezSlots.size - 1)
+        geezSel = geezSlots[geezSlot]
         setContentView(buildUi())
         onBackPressedDispatcher.addCallback(this, geezBack)
         if (savedInstanceState == null) splash()
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
     }
-    override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); out.putString("pick", pickFor?.id); out.putInt("tab", tab); out.putString("geez", geezSel.id) }
+    override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); out.putString("pick", pickFor?.id); out.putInt("tab", tab); out.putStringArray("slots", geezSlots.map { it.id }.toTypedArray()); out.putInt("slot", geezSlot) }
     override fun onResume() { super.onResume(); if (dlBox != null) refreshDownloaded(); ui.post(poll); ui.post(demo); ui.post(demoGeez) }
     override fun onPause() { ui.removeCallbacksAndMessages(null); super.onPause() }
 
@@ -225,7 +235,7 @@ class MainActivity : AppCompatActivity() {
         geezCard.addView(GridBackground(), FrameLayout.LayoutParams(-1, -1))
         geezCanvas = TrailCanvasView(this).apply { releaseDelayMs = 300L; selfTouch = true }
         geezCanvas.setOnTouchListener { _, _ -> geezTouched = SystemClock.uptimeMillis(); false }
-        geezCanvas.setTrail(geezSel, Prefs.geezConfig(this))
+        previewGeez()
         geezCard.addView(geezCanvas, FrameLayout.LayoutParams(-1, -1))
         geezTitle = text(geezSel.title, 20f, 0xFFFFFFFF.toInt())
         geezTitle.setPadding(dp(20), dp(32), dp(20), dp(16))
@@ -239,6 +249,11 @@ class MainActivity : AppCompatActivity() {
         gear.addView(ImageView(this).apply { setImageResource(R.drawable.ic_settings); imageTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt()) },
             FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
         geezCard.addView(gear, FrameLayout.LayoutParams(dp(36), dp(36), Gravity.TOP or Gravity.END).apply { setMargins(0, dp(12), dp(12), 0) })
+
+        // slot jari: pilih slot, lalu ketuk trail di daftar
+        geezChips = LinearLayout(this).apply { setPadding(dp(20), dp(4), dp(20), 0) }
+        page.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(geezChips) }, lp())
+        paintGeezChips()
 
         // Urutan lapisan: daftar (bawah), bottom sheet (tengah), kartu pratinjau (atas).
         // Sheet bisa meluncur turun dari balik kartu karena kartunya digambar paling atas.
@@ -351,15 +366,61 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun selectGeez(t: GeezTrail) {
+        geezSlots[geezSlot] = t
+        showGeez(t)
+        paintGeezChips()
+        // Equalizer langsung mengikuti musik; minta izin bila belum ada
+        if (t == GeezTrail.EQUALIZER && !MusicLevel.enabled) {
+            if (MusicLevel.allowed(this)) setMusicEq(true) else audioPermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    private fun previewGeez(cfg: TrailConfig = Prefs.geezConfig(this)) {
+        geezCanvas.setTrail(geezSlots[0], cfg, geezSlots.drop(1))
+        geezCanvas.demoSlot = geezSlot
+    }
+
+    /** Perbarui judul, pratinjau, dan sorotan daftar ke trail [t]. */
+    private fun showGeez(t: GeezTrail) {
         val old = geezSel
         geezSel = t
         geezTitle.text = t.title
-        geezCanvas.setTrail(t, Prefs.geezConfig(this))
+        previewGeez()
         geezStep = 0; geezTouched = 0L
         // payload membuat item diperbarui di tempat, tanpa mengulang animasi muncul
         geezList.adapter?.notifyItemChanged(old.ordinal, Unit)
         geezList.adapter?.notifyItemChanged(t.ordinal, Unit)
         refresh()
+    }
+
+    private fun selectSlot(i: Int) {
+        geezSlot = i
+        showGeez(geezSlots[i])
+        paintGeezChips()
+    }
+
+    private fun paintGeezChips() {
+        geezChips.removeAllViews()
+        fun add(chip: Chip) = geezChips.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) })
+        geezSlots.forEachIndexed { i, t ->
+            add(Chip(this).apply {
+                text = "${i + 1}  ${t.title}"
+                isCheckable = true; isChecked = i == geezSlot
+                setOnClickListener { selectSlot(i) }
+                if (i > 0) {
+                    isCloseIconVisible = true
+                    setOnCloseIconClickListener {
+                        geezSlots.removeAt(i)
+                        if (geezSlot >= i) geezSlot--
+                        selectSlot(geezSlot.coerceAtLeast(0))
+                    }
+                }
+            })
+        }
+        if (geezSlots.size < 5) add(Chip(this).apply {
+            text = "+ ${L.t("Jari")}"
+            setOnClickListener { geezSlots.add(geezSlots[0]); selectSlot(geezSlots.size - 1) }
+        })
     }
 
     private fun closeGeezPanel() {
@@ -384,7 +445,7 @@ class MainActivity : AppCompatActivity() {
         col.addView(text(L.t("Pengaturan Geez Trail"), 16f).apply { setPadding(dp(8), 0, 0, 0) })
         col.addView(text(L.t("Berlaku untuk semua Geez Trail"), 12f, color(M.attr.colorOnSurfaceVariant)).apply { setPadding(dp(8), 0, 0, 0) })
         var cfg = Prefs.geezConfig(this)
-        fun save(c: TrailConfig) { cfg = c; Prefs.setGeezConfig(this, c); geezCanvas.setTrail(geezSel, c) }
+        fun save(c: TrailConfig) { cfg = c; Prefs.setGeezConfig(this, c); previewGeez(c) }
         fun slider(title: String, from: Float, to: Float, step: Float, v: Float, change: (Float) -> Unit) {
             val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
             row.addView(text(title, 12f).apply { setPadding(dp(8), 0, 0, 0) }, LinearLayout.LayoutParams(dp(72), -2))
@@ -433,7 +494,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applyGeez() {
-        Prefs.setGeez(this, geezSel)
+        Prefs.setGeez(this, geezSlots[0])
+        Prefs.setGeezExtra(this, geezSlots.drop(1))
         Prefs.setUseGeez(this, true)
         startOrReload()
     }
@@ -659,6 +721,8 @@ class MainActivity : AppCompatActivity() {
         }
         musicSwitch = music
         col.addView(music, lp())
+        musicStatus = text("", 12f, color(M.attr.colorOnSurfaceVariant)).apply { setPadding(dp(56), 0, dp(16), 0) }
+        col.addView(musicStatus, lp())
 
         col.addView(text(L.t("Lainnya"), 14f, color(M.attr.colorOnSurfaceVariant)), lp(20))
         val box = column().apply { background = shape(color(M.attr.colorSecondaryContainer), 24) }
@@ -705,7 +769,7 @@ class MainActivity : AppCompatActivity() {
             dialog(L.t("Tentang"), "Custom Tap Trail ${BuildConfig.VERSION_NAME}\n" + L.t("Pengganti Show taps dengan jejak sentuhan. Jejak berasal dari Geez Launcher.\nLisensi GPL-3.0."))
         }
         row(L.t("Kredit library"), R.drawable.ic_heart) {
-            dialog(L.t("Kredit library"), "AndroidX (Apache 2.0)\nMaterial Components (Apache 2.0)\nKotlin (Apache 2.0)\nShizuku API oleh RikkaApps (MIT)\nlibadb-android dan sun-security-android oleh Muntashir Al-Islam\nConscrypt (Apache 2.0)\nData kartu: YGOPRODeck\nBelakang kartu: Yugipedia/Fandom")
+            dialog(L.t("Kredit library"), "AndroidX (Apache 2.0)\nMaterial Components (Apache 2.0)\nKotlin (Apache 2.0)\nShizuku API oleh RikkaApps (MIT)\nlibadb-android oleh Muntashir Al-Islam\nBouncy Castle (lisensi Bouncy Castle)\nConscrypt (Apache 2.0)\nData kartu: YGOPRODeck\nBelakang kartu: Yugipedia/Fandom")
         }
         col.addView(box, lp(8))
         return ScrollView(this).apply { addView(col) }
@@ -746,10 +810,11 @@ class MainActivity : AppCompatActivity() {
             else -> color(androidx.appcompat.R.attr.colorError)
         }
         dot.background = shape(c, 7)
+        musicStatus?.let { if (it.isShown) it.text = MusicLevel.status() }
         val on = TrailService.running
         val geez = Prefs.useGeez(this)
         applyBtn.text = if (on && !geez && trails[front] == Prefs.trail(this)) L.t("Diterapkan ✓") else L.t("Terapkan")
-        geezApply.text = if (on && geez && geezSel == Prefs.geez(this)) L.t("Diterapkan ✓") else L.t("Terapkan")
+        geezApply.text = if (on && geez && geezSlots == listOf(Prefs.geez(this)) + Prefs.geezExtra(this)) L.t("Diterapkan ✓") else L.t("Terapkan")
     }
 
     private fun statusDialog() {
@@ -844,7 +909,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun installApk(f: java.io.File) {
-        if (!Updater.install(this, f)) toast(L.t("Izinkan pemasangan dari aplikasi ini, lalu tekan Pasang"))
+        // jangan force close: tampilkan penyebabnya supaya bisa dilaporkan
+        try {
+            if (!Updater.install(this, f)) toast(L.t("Izinkan pemasangan dari aplikasi ini, lalu tekan Pasang"))
+        } catch (e: Exception) {
+            dialog(L.t("Gagal memasang"), e.toString())
+        }
     }
 
     private fun mb(b: Long) = String.format(Locale.US, "%.1f MB", b / 1048576.0)

@@ -20,7 +20,7 @@ class TrailCanvasView(ctx: Context) : View(ctx) {
     private val loc = IntArray(2)
 
     /** Satu jari beserta jejaknya. Setelah jari lepas, jejaknya dipakai ulang oleh sentuhan berikutnya. */
-    private class Finger(val trail: Trail) {
+    private class Finger(val slot: Int, val trail: Trail) {
         var id = -1
         var down = false
         var pathLen = 0f
@@ -29,7 +29,10 @@ class TrailCanvasView(ctx: Context) : View(ctx) {
     }
 
     private val fingers = ArrayList<Finger>()
-    private var newTrail: () -> Trail = { SpecialTrail.ASTEROID.create(density) }
+    private var newTrail: (Int) -> Trail = { SpecialTrail.ASTEROID.create(density) }
+
+    /** Urutan jari (0 = pertama) yang ditiru goresan contoh. */
+    var demoSlot = 0
 
     var ink: Int = Color.WHITE
     var selfTouch = false
@@ -43,15 +46,16 @@ class TrailCanvasView(ctx: Context) : View(ctx) {
         invalidate()
     }
 
-    fun setTrail(t: GeezTrail, cfg: TrailConfig) {
+    /** [extra] = trail jari ke-2 dan seterusnya; jari di luar daftar memakai [t]. */
+    fun setTrail(t: GeezTrail, cfg: TrailConfig, extra: List<GeezTrail> = emptyList()) {
         fingers.clear()
-        newTrail = { t.create(density, cfg).also { it.ink = ink } }
+        newTrail = { slot -> (extra.getOrNull(slot - 1) ?: t).create(density, cfg).also { it.ink = ink } }
         invalidate()
     }
 
     /** Pasang jejak yang sedang diterapkan di Prefs (Geez Trail atau Special Trail). */
     fun setActive(c: Context) {
-        if (Prefs.useGeez(c)) setTrail(Prefs.geez(c), Prefs.geezConfig(c))
+        if (Prefs.useGeez(c)) setTrail(Prefs.geez(c), Prefs.geezConfig(c), Prefs.geezExtra(c))
         else Prefs.trail(c).let { setTrail(it, Prefs.config(c, it)) }
     }
 
@@ -68,8 +72,13 @@ class TrailCanvasView(ctx: Context) : View(ctx) {
         val now = SystemClock.uptimeMillis()
         when (action) {
             MotionEvent.ACTION_DOWN -> {
-                val f = fingers.firstOrNull { !it.down }
-                    ?: if (fingers.size < MAX_FINGERS) Finger(newTrail()).also { fingers.add(it) } else return
+                // urutan jari = nomor terkecil yang belum dipakai jari lain yang masih menempel
+                val slot = if (id == 99) demoSlot
+                    else (0 until MAX_FINGERS).firstOrNull { n -> fingers.none { it.down && it.slot == n } } ?: return
+                val f = fingers.firstOrNull { !it.down && it.slot == slot } ?: run {
+                    if (fingers.size >= MAX_FINGERS) fingers.indexOfFirst { !it.down }.let { if (it < 0) return else fingers.removeAt(it) }
+                    Finger(slot, newTrail(slot)).also { fingers.add(it) }
+                }
                 f.id = id; f.down = true; f.pathLen = 0f; f.lx = x; f.ly = y
                 f.trail.begin(x, y, now)
             }

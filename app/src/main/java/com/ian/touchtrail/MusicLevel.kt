@@ -27,6 +27,7 @@ object MusicLevel {
     private var lastPoll = 0L
     private var lastSound = 0L
     private var failedAt = 0L
+    private var error = ""
 
     var enabled = false
         set(v) { field = v; if (!v) release() }
@@ -49,6 +50,17 @@ object MusicLevel {
             try { if (v.getFft(buf) == Visualizer.SUCCESS) read(now) } catch (_: Throwable) { release(); failedAt = now }
         }
         return if (now - lastSound < 1500L) levels[band % BANDS] else null
+    }
+
+    /** Untuk ditampilkan di Pengaturan, supaya ketahuan bila HP tidak bisa membaca audio. */
+    fun status(): String {
+        if (!enabled) return L.t("Mati")
+        level(0)
+        return when {
+            vis == null -> "${L.t("Tidak bisa membaca audio")}: $error"
+            SystemClock.uptimeMillis() - lastSound < 1500L -> L.t("Musik terbaca")
+            else -> L.t("Belum ada sinyal musik. Putar musik untuk mengetes.")
+        }
     }
 
     private fun read(now: Long) {
@@ -79,7 +91,8 @@ object MusicLevel {
             main.removeCallbacks(idle)
             main.postDelayed(idle, 3000L)
             v
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            error = e.message ?: e.javaClass.simpleName
             try { v?.release() } catch (_: Throwable) { }
             failedAt = now
             null

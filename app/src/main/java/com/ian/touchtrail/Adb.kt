@@ -2,12 +2,16 @@ package com.ian.touchtrail
 
 import android.content.Context
 import android.os.Build
-import android.sun.security.x509.*
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
 import io.github.muntashirakon.adb.AdbStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.math.BigInteger
+import org.bouncycastle.asn1.x500.X500Name
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import java.security.*
 import java.security.cert.Certificate
 import java.security.cert.CertificateFactory
@@ -127,15 +131,12 @@ object Adb {
                 key = pair.private
                 val name = X500Name("CN=TouchTrail")
                 val now = System.currentTimeMillis()
-                val info = X509CertInfo()
-                info.set("version", CertificateVersion(2))
-                info.set("serialNumber", CertificateSerialNumber((now % Int.MAX_VALUE).toInt()))
-                info.set("algorithmID", CertificateAlgorithmId(AlgorithmId.get("SHA512withRSA")))
-                info.set("subject", CertificateSubjectName(name))
-                info.set("issuer", CertificateIssuerName(name))
-                info.set("key", CertificateX509Key(pair.public))
-                info.set("validity", CertificateValidity(Date(now - 86_400_000L), Date(now + 3650L * 86_400_000L)))
-                cert = X509CertImpl(info).apply { sign(key, "SHA512withRSA") }
+                val builder = JcaX509v3CertificateBuilder(
+                    name, BigInteger.valueOf(now),
+                    Date(now - 86_400_000L), Date(now + 3650L * 86_400_000L),
+                    name, pair.public)
+                val signer = JcaContentSignerBuilder("SHA512withRSA").build(key)
+                cert = JcaX509CertificateConverter().getCertificate(builder.build(signer))
                 kf.writeBytes(key.encoded)
                 cf.writeBytes(cert.encoded)
             }

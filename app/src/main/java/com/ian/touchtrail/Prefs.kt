@@ -16,6 +16,11 @@ object Prefs {
     fun geez(c: Context): GeezTrail = GeezTrail.fromId(sp(c).getString("geez", null))
     fun setGeez(c: Context, t: GeezTrail) { sp(c).edit().putString("geez", t.id).apply() }
 
+    /** Trail untuk jari ke-2 dan seterusnya; jari pertama memakai [geez]. */
+    fun geezExtra(c: Context): List<GeezTrail> =
+        sp(c).getString("geez_extra", "")!!.split(',').filter { it.isNotEmpty() }.map { GeezTrail.fromId(it) }
+    fun setGeezExtra(c: Context, l: List<GeezTrail>) { sp(c).edit().putString("geez_extra", l.joinToString(",") { it.id }).apply() }
+
     /** Satu pengaturan (hue, panjang, pudar) dipakai bersama oleh semua Geez Trail. */
     fun geezConfig(c: Context): TrailConfig = TrailConfig.decode(sp(c).getString("cfg_geez_all", null))
     fun setGeezConfig(c: Context, cfg: TrailConfig) { sp(c).edit().putString("cfg_geez_all", cfg.encode()).apply() }

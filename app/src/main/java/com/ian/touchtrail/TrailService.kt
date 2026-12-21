@@ -58,7 +58,7 @@ class TrailService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
-            ACTION_RELOAD -> { if (view != null) applyPrefs(); return START_STICKY }
+            ACTION_RELOAD -> { if (view != null) { goForeground(); applyPrefs() }; return START_STICKY }
         }
         goForeground()
         if (!Settings.canDrawOverlays(this)) {
@@ -160,7 +160,15 @@ class TrailService : Service() {
             .addAction(0, "Matikan", stop)
             .setOngoing(true)
             .build()
-        if (Build.VERSION.SDK_INT >= 34) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        else startForeground(NOTIF_ID, n)
+        // Android 11+: audio di latar belakang hanya terbaca bila layanan bertipe microphone
+        val music = Build.VERSION.SDK_INT >= 30 && MusicLevel.enabled
+        val base = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
+        if (Build.VERSION.SDK_INT < 30) startForeground(NOTIF_ID, n)
+        else try {
+            startForeground(NOTIF_ID, n, if (music) base or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else base)
+        } catch (_: Exception) {
+            // sistem menolak tipe microphone (mis. dimulai dari latar belakang): tetap jalan tanpa musik
+            startForeground(NOTIF_ID, n, base)
+        }
     }
 }
