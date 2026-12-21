@@ -71,7 +71,7 @@ class TrailService : Service() {
             running = true
             status = "Memulai..."
             val v = view!!
-            reader = TouchReader(this, { a, x, y -> v.pointer(a, x, y) }, { s -> status = s }).also { it.start() }
+            reader = TouchReader(this, { a, id, x, y -> v.pointer(a, id, x, y) }, { s -> status = s }).also { it.start() }
         }
         applyPrefs()
         return START_STICKY

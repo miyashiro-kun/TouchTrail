@@ -4,6 +4,7 @@ import android.content.Context
 import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.Display
 import android.view.MotionEvent
@@ -12,13 +13,14 @@ import java.io.InputStreamReader
 
 /**
  * Membaca sentuhan layar dari semua aplikasi lewat `getevent -l` (hak shell/root, lihat [Privileged]),
- * lalu menerjemahkannya ke koordinat piksel layar. Hanya satu jari yang diikuti (jari pertama yang menyentuh).
+ * lalu menerjemahkannya ke koordinat piksel layar. Semua jari diikuti, masing-masing dengan id sendiri.
  *
- * [onTouch] dipanggil di thread utama dengan ACTION_DOWN / ACTION_MOVE / ACTION_UP / ACTION_CANCEL.
+ * [onTouch] dipanggil di thread utama dengan ACTION_DOWN / ACTION_MOVE / ACTION_UP / ACTION_CANCEL;
+ * id -1 pada ACTION_CANCEL berarti semua jari.
  */
 class TouchReader(
     private val ctx: Context,
-    private val onTouch: (action: Int, x: Float, y: Float) -> Unit,
+    private val onTouch: (action: Int, id: Int, x: Float, y: Float) -> Unit,
     private val onStatus: (String) -> Unit
 ) {
     private class Axis(val min: Int, val max: Int)
@@ -32,14 +34,15 @@ class TouchReader(
         val usable get() = (mtX != null && mtY != null) || (lgX != null && lgY != null)
     }
 
-    private class Dev(val info: Info) {
+    private class Dev(val info: Info, val base: Int) {
         var slot = 0
-        val act = BooleanArray(MAX_SLOTS)
+        val tid = IntArray(MAX_SLOTS) { -1 }      // tracking id terbaru per slot, -1 = tidak menyentuh
+        val shown = IntArray(MAX_SLOTS) { -1 }    // tracking id yang sudah dikirim DOWN
         val sx = IntArray(MAX_SLOTS)
         val sy = IntArray(MAX_SLOTS)
+        val lastX = IntArray(MAX_SLOTS)
+        val lastY = IntArray(MAX_SLOTS)
         var mtSeen = false
-        var primary = -1
-        var lastX = Int.MIN_VALUE; var lastY = Int.MIN_VALUE
         var btn = false; var lgDown = false
         var lx = 0; var ly = 0
     }
@@ -67,30 +70,40 @@ class TouchReader(
 
     private fun loop() {
         var backoff = 1500L
+        var devs: List<Info> = emptyList()   // diingat, supaya sambung ulang tidak perlu deteksi lagi
+        var lost = ""
         while (!stopped) {
-            val devs = detect()
+            if (devs.isEmpty()) devs = detect()
             if (devs.isEmpty()) {
-                status("Layar sentuh tidak terbaca. $why")
+                status("Layar sentuh tidak terbaca. $why $lost")
                 if (!sleepMs(backoff)) return
                 backoff = (backoff * 2).coerceAtMost(12000L)
                 continue
             }
-            val p = Privileged.start("getevent -l " + devs.joinToString(" ") { it.path } + " 2>/dev/null")
+            val p = Privileged.start("getevent -l " + devs.joinToString(" ") { it.path } + " 2>&1")
             if (p == null) {
-                status("Tidak bisa menjalankan getevent (Shizuku/root tidak tersedia).")
+                status("Tidak bisa menjalankan getevent. ${Privileged.lastError} $lost")
                 if (!sleepMs(backoff)) return
                 backoff = (backoff * 2).coerceAtMost(12000L)
                 continue
             }
             proc = p
-            backoff = 1500L
             status("Aktif: membaca " + devs.joinToString { it.path.substringAfterLast('/') })
-            try { read(p, devs) } catch (_: Throwable) { }
-            main.post { onTouch(MotionEvent.ACTION_CANCEL, 0f, 0f) }
+            val began = SystemClock.uptimeMillis()
+            lastOther = ""
+            val error = try { read(p, devs); "" } catch (t: Throwable) { t.toString() }
+            main.post { onTouch(MotionEvent.ACTION_CANCEL, -1, 0f, 0f) }
             try { p.destroy() } catch (_: Throwable) { }
             if (!stopped) {
-                status("Pembaca sentuhan terputus, mencoba lagi...")
-                if (!sleepMs(1500L)) return
+                val shizuku = if (Privileged.shizukuRunning()) "Shizuku masih jalan." else "Shizuku berhenti."
+                lost = "Terputus: $shizuku $error $lastOther"
+                status("$lost Mencoba lagi...")
+                // putus terlalu cepat: daftar perangkat mungkin sudah berubah, deteksi ulang
+                if (SystemClock.uptimeMillis() - began < 2000L) {
+                    devs = emptyList()
+                    backoff = (backoff * 2).coerceAtMost(12000L)
+                } else backoff = 1500L
+                if (!sleepMs(backoff)) return
             }
         }
     }
@@ -143,13 +156,16 @@ class TouchReader(
 
     private val lineRe = Regex("""^(?:\[\s*[\d.]+\]\s*)?(?:(/dev/\S+?):\s+)?(EV_[A-Z]+)\s+(\S+)\s+(\S+)\s*$""")
 
+    private var lastOther = ""   // baris terakhir yang bukan event (biasanya pesan error)
+
     private fun read(p: Process, infos: List<Info>) {
-        val byPath = infos.associate { it.path to Dev(it) }
+        val byPath = infos.mapIndexed { i, info -> info.path to Dev(info, i * MAX_SLOTS) }.toMap()
         val single = if (infos.size == 1) byPath.values.first() else null
         val br = BufferedReader(InputStreamReader(p.inputStream), 8192)
         while (!stopped) {
             val line = br.readLine() ?: break
-            val m = lineRe.find(line) ?: continue
+            val m = lineRe.find(line)
+            if (m == null) { if (line.isNotBlank()) lastOther = line.take(120); continue }
             val dev = (m.groups[1]?.value?.let { byPath[it] }) ?: single ?: continue
             handle(dev, m.groupValues[2], m.groupValues[3], m.groupValues[4])
         }
@@ -161,7 +177,7 @@ class TouchReader(
         when (type) {
             "EV_ABS" -> when (code) {
                 "ABS_MT_SLOT" -> d.slot = hex(value).coerceIn(0, MAX_SLOTS - 1)
-                "ABS_MT_TRACKING_ID" -> { d.mtSeen = true; d.act[d.slot] = hex(value) != -1 }
+                "ABS_MT_TRACKING_ID" -> { d.mtSeen = true; d.tid[d.slot] = hex(value) }
                 "ABS_MT_POSITION_X" -> d.sx[d.slot] = hex(value)
                 "ABS_MT_POSITION_Y" -> d.sy[d.slot] = hex(value)
                 "ABS_X" -> d.lx = hex(value)
@@ -174,30 +190,34 @@ class TouchReader(
 
     private fun flush(d: Dev) {
         if (d.mtSeen) {
-            var guard = 0
-            while (guard++ < 3) {
-                val pr = d.primary
-                if (pr < 0) {
-                    val s = (0 until MAX_SLOTS).firstOrNull { d.act[it] } ?: break
-                    d.primary = s
+            for (s in 0 until MAX_SLOTS) {
+                val now = d.tid[s]
+                val before = d.shown[s]
+                val id = d.base + s
+                // jari diangkat (atau slot langsung dipakai jari baru)
+                if (before != -1 && before != now) emit(MotionEvent.ACTION_UP, id, d, d.lastX[s], d.lastY[s], true)
+                if (now != -1 && before != now) {
                     refreshDisplay()
-                    emit(MotionEvent.ACTION_DOWN, d, d.sx[s], d.sy[s], true)
-                    break
-                } else if (d.act[pr]) {
-                    if (d.sx[pr] != d.lastX || d.sy[pr] != d.lastY) emit(MotionEvent.ACTION_MOVE, d, d.sx[pr], d.sy[pr], true)
-                    break
-                } else {
-                    emit(MotionEvent.ACTION_UP, d, d.lastX, d.lastY, true)
-                    d.primary = -1
+                    d.lastX[s] = d.sx[s]; d.lastY[s] = d.sy[s]
+                    emit(MotionEvent.ACTION_DOWN, id, d, d.sx[s], d.sy[s], true)
+                } else if (now != -1 && (d.sx[s] != d.lastX[s] || d.sy[s] != d.lastY[s])) {
+                    d.lastX[s] = d.sx[s]; d.lastY[s] = d.sy[s]
+                    emit(MotionEvent.ACTION_MOVE, id, d, d.sx[s], d.sy[s], true)
                 }
+                d.shown[s] = now
             }
         } else {
+            val moved = d.lx != d.lastX[0] || d.ly != d.lastY[0]
             if (d.btn && !d.lgDown) {
-                d.lgDown = true; refreshDisplay(); emit(MotionEvent.ACTION_DOWN, d, d.lx, d.ly, false)
-            } else if (d.btn && (d.lx != d.lastX || d.ly != d.lastY)) {
-                emit(MotionEvent.ACTION_MOVE, d, d.lx, d.ly, false)
+                d.lgDown = true; refreshDisplay()
+                d.lastX[0] = d.lx; d.lastY[0] = d.ly
+                emit(MotionEvent.ACTION_DOWN, d.base, d, d.lx, d.ly, false)
+            } else if (d.btn && moved) {
+                d.lastX[0] = d.lx; d.lastY[0] = d.ly
+                emit(MotionEvent.ACTION_MOVE, d.base, d, d.lx, d.ly, false)
             } else if (!d.btn && d.lgDown) {
-                d.lgDown = false; emit(MotionEvent.ACTION_UP, d, d.lastX, d.lastY, false)
+                d.lgDown = false
+                emit(MotionEvent.ACTION_UP, d.base, d, d.lastX[0], d.lastY[0], false)
             }
         }
     }
@@ -213,8 +233,7 @@ class TouchReader(
     }
 
     /** Koordinat mentah panel (orientasi alami) -> piksel layar sesuai rotasi saat ini. */
-    private fun emit(action: Int, d: Dev, rx: Int, ry: Int, mt: Boolean) {
-        d.lastX = rx; d.lastY = ry
+    private fun emit(action: Int, id: Int, d: Dev, rx: Int, ry: Int, mt: Boolean) {
         val ax = (if (mt) d.info.mtX else d.info.lgX) ?: return
         val ay = (if (mt) d.info.mtY else d.info.lgY) ?: return
         val nx = ((rx - ax.min).toFloat() / (ax.max - ax.min).coerceAtLeast(1)).coerceIn(0f, 1f)
@@ -226,7 +245,7 @@ class TouchReader(
             3 -> { x = (1f - ny) * sw; y = nx * sh }
             else -> { x = nx * sw; y = ny * sh }
         }
-        main.post { onTouch(action, x, y) }
+        main.post { onTouch(action, id, x, y) }
     }
 
     private companion object { const val MAX_SLOTS = 16 }

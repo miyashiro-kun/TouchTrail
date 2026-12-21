@@ -10,7 +10,7 @@ import android.view.ViewConfiguration
 import kotlin.math.hypot
 
 /**
- * Kanvas yang menggambar satu [Trail]. Dipakai dua cara:
+ * Kanvas yang menggambar satu [Trail] untuk tiap jari. Dipakai dua cara:
  *  - overlay layar penuh di [TrailService], diumpani koordinat layar lewat [pointer];
  *  - pratinjau di MainActivity ([selfTouch] = true), diumpani sentuhan view itu sendiri.
  */
@@ -19,11 +19,17 @@ class TrailCanvasView(ctx: Context) : View(ctx) {
     private val slop = ViewConfiguration.get(ctx).scaledTouchSlop
     private val loc = IntArray(2)
 
-    private var trail: Trail = SpecialTrail.ASTEROID.create(density)
-    private var down = false
-    private var pathLen = 0f
-    private var lx = 0f
-    private var ly = 0f
+    /** Satu jari beserta jejaknya. Setelah jari lepas, jejaknya dipakai ulang oleh sentuhan berikutnya. */
+    private class Finger(val trail: Trail) {
+        var id = -1
+        var down = false
+        var pathLen = 0f
+        var lx = 0f
+        var ly = 0f
+    }
+
+    private val fingers = ArrayList<Finger>()
+    private var newTrail: () -> Trail = { SpecialTrail.ASTEROID.create(density) }
 
     var ink: Int = Color.WHITE
     var selfTouch = false
@@ -32,60 +38,72 @@ class TrailCanvasView(ctx: Context) : View(ctx) {
     var releaseDelayMs = 120L
 
     fun setTrail(t: SpecialTrail, cfg: TrailConfig) {
-        trail.clear()
-        down = false
-        trail = t.create(density, cfg).also { it.ink = ink }
+        fingers.clear()
+        newTrail = { t.create(density, cfg).also { it.ink = ink } }
         invalidate()
     }
 
     /** Koordinat dalam piksel LAYAR (bukan koordinat view); dari [TouchReader]. */
-    fun pointer(action: Int, screenX: Float, screenY: Float) {
+    fun pointer(action: Int, id: Int, screenX: Float, screenY: Float) {
         getLocationOnScreen(loc)
-        feed(action, screenX - loc[0], screenY - loc[1])
+        feed(action, id, screenX - loc[0], screenY - loc[1])
     }
 
-    private fun feed(action: Int, x: Float, y: Float) {
+    private fun feed(action: Int, id: Int, x: Float, y: Float) {
         val now = SystemClock.uptimeMillis()
         when (action) {
             MotionEvent.ACTION_DOWN -> {
-                down = true; pathLen = 0f; lx = x; ly = y
-                trail.begin(x, y, now)
+                val f = fingers.firstOrNull { !it.down }
+                    ?: if (fingers.size < MAX_FINGERS) Finger(newTrail()).also { fingers.add(it) } else return
+                f.id = id; f.down = true; f.pathLen = 0f; f.lx = x; f.ly = y
+                f.trail.begin(x, y, now)
             }
-            MotionEvent.ACTION_MOVE -> if (down) {
-                pathLen += hypot(x - lx, y - ly); lx = x; ly = y
-                trail.add(x, y, now)
+            MotionEvent.ACTION_MOVE -> fingers.firstOrNull { it.down && it.id == id }?.let { f ->
+                f.pathLen += hypot(x - f.lx, y - f.ly); f.lx = x; f.ly = y
+                f.trail.add(x, y, now)
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (down) {
-                down = false
-                trail.end()
-                // sama seperti di Geez Launcher: "lift" (suara Paimon) hanya untuk goresan, bukan ketukan
-                if (action == MotionEvent.ACTION_UP && pathLen >= slop * 2f) trail.lift()
-                trail.release(now + releaseDelayMs)
-            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                for (f in fingers) if (f.down && (id < 0 || f.id == id)) {
+                    f.down = false
+                    f.trail.end()
+                    // sama seperti di Geez Launcher: "lift" (suara Paimon) hanya untuk goresan, bukan ketukan
+                    if (action == MotionEvent.ACTION_UP && f.pathLen >= slop * 2f) f.trail.lift()
+                    f.trail.release(now + releaseDelayMs)
+                }
         }
         invalidate()
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (!selfTouch) return false
+        val i = e.actionIndex
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 parent?.requestDisallowInterceptTouchEvent(true)
-                feed(MotionEvent.ACTION_DOWN, e.x, e.y)
+                feed(MotionEvent.ACTION_DOWN, e.getPointerId(i), e.getX(i), e.getY(i))
             }
-            MotionEvent.ACTION_MOVE -> {
-                for (i in 0 until e.historySize) feed(MotionEvent.ACTION_MOVE, e.getHistoricalX(i), e.getHistoricalY(i))
-                feed(MotionEvent.ACTION_MOVE, e.x, e.y)
+            MotionEvent.ACTION_MOVE -> for (p in 0 until e.pointerCount) {
+                val id = e.getPointerId(p)
+                for (h in 0 until e.historySize) feed(MotionEvent.ACTION_MOVE, id, e.getHistoricalX(p, h), e.getHistoricalY(p, h))
+                feed(MotionEvent.ACTION_MOVE, id, e.getX(p), e.getY(p))
             }
-            MotionEvent.ACTION_UP -> feed(MotionEvent.ACTION_UP, e.x, e.y)
-            MotionEvent.ACTION_CANCEL -> feed(MotionEvent.ACTION_CANCEL, e.x, e.y)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP ->
+                feed(MotionEvent.ACTION_UP, e.getPointerId(i), e.getX(i), e.getY(i))
+            MotionEvent.ACTION_CANCEL -> feed(MotionEvent.ACTION_CANCEL, -1, 0f, 0f)
         }
         return true
     }
 
     override fun onDraw(canvas: Canvas) {
         val now = SystemClock.uptimeMillis()
-        trail.draw(canvas, now)
-        if (trail.isActive(now)) postInvalidateOnAnimation()
+        var again = false
+        for (f in fingers) {
+            if (!f.trail.isActive(now)) continue
+            f.trail.draw(canvas, now)
+            if (f.trail.isActive(now)) again = true
+        }
+        if (again) postInvalidateOnAnimation()
     }
+
+    private companion object { const val MAX_FINGERS = 10 }
 }
