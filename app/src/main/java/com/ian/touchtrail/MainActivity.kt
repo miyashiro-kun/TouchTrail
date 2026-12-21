@@ -5,7 +5,6 @@ import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.*
@@ -14,12 +13,13 @@ import android.view.*
 import android.widget.*
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.R as M
+import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
-import com.google.android.material.carousel.*
+import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
-import com.google.android.material.shape.ShapeAppearanceModel
 import com.google.android.material.slider.Slider
 import org.json.JSONObject
 import rikka.shizuku.Shizuku
@@ -31,18 +31,12 @@ import kotlin.math.*
 class MainActivity : AppCompatActivity() {
     private val ui = Handler(Looper.getMainLooper())
     private val trails = SpecialTrail.values()
-    private lateinit var carousel: RecyclerView
-    private val snap = CarouselSnapHelper()
-    private lateinit var counter: TextView
-    private lateinit var offBtn: MaterialButton
-    private val pages = ArrayList<View>()
-    private val tabs = ArrayList<MaterialButton>()
+    private val cards = ArrayList<Card>()
+    private var front = 0
     private var pickFor: SpecialTrail? = null
-    private var demoStep = 0
-
-    private val white = -1
-    private val blue = 0xFF2F4BFF.toInt()
-    private val orange = 0xFFFF7A3D.toInt()
+    private var step = 0
+    private lateinit var dot: View
+    private lateinit var home: View
 
     private val picker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val t = pickFor ?: return@registerForActivityResult
@@ -51,7 +45,7 @@ class MainActivity : AppCompatActivity() {
                 val tmp = File(filesDir, "card.tmp")
                 contentResolver.openInputStream(uri)!!.use { i -> tmp.outputStream().use { i.copyTo(it) } }
                 tmp.renameTo(image(t))
-                runOnUiThread { carousel.adapter?.notifyDataSetChanged() }
+                runOnUiThread { cards.getOrNull(t.ordinal)?.load() }
             } catch (_: Exception) { runOnUiThread { toast("Gambar gagal dibuka") } }
         }.start()
     }
@@ -60,51 +54,36 @@ class MainActivity : AppCompatActivity() {
         override fun run() { refresh(); ui.postDelayed(this, 1000) }
     }
 
-    /** Goresan contoh di kartu yang sedang di tengah. */
+    /** Hanya kartu paling depan yang dianimasikan, supaya ringan. */
     private val demo = object : Runnable {
         override fun run() {
-            val h = centered()
-            if (h != null && pages[0].visibility == View.VISIBLE) {
-                val c = h.canvas
-                val n = demoStep % 90
+            val c = cards[front].canvas
+            if (home.visibility == View.VISIBLE && c.width > 0) {
+                val n = step++ % 90
                 val p = n / 55f
                 val x = c.width * (0.15f + 0.7f * p)
-                val y = c.height * (0.22f + 0.09f * sin(p * 2 * PI).toFloat())
-                when {
-                    n == 0 -> c.demo(MotionEvent.ACTION_DOWN, x, y)
-                    n < 55 -> c.demo(MotionEvent.ACTION_MOVE, x, y)
-                    n == 55 -> c.demo(MotionEvent.ACTION_CANCEL, x, y) // tanpa suara
-                }
-                counter.text = "${h.bindingAdapterPosition + 1} / ${trails.size}"
-                demoStep++
+                val y = c.height * (0.32f + 0.1f * sin(p * 2 * PI).toFloat())
+                if (n <= 55) c.demo(when (n) { 0 -> MotionEvent.ACTION_DOWN; 55 -> MotionEvent.ACTION_CANCEL; else -> MotionEvent.ACTION_MOVE }, x, y)
             }
             ui.postDelayed(this, 16)
         }
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun color(attr: Int) = MaterialColors.getColor(this, attr, 0)
     private fun image(t: SpecialTrail) = File(filesDir, "card_${t.id}")
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
     private fun open(url: String) = startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-
-    private fun text(s: String, sp: Float, color: Int = white, bold: Boolean = false) = TextView(this).apply {
-        text = s; textSize = sp; setTextColor(color)
-        if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-    }
     private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
     private fun lp(top: Int = 0, h: Int = -2) = LinearLayout.LayoutParams(-1, h).apply { topMargin = dp(top) }
-    private fun glass(r: Int, color: Int = 0x26FFFFFF) = GradientDrawable().apply {
-        setColor(color); cornerRadius = dp(r).toFloat(); setStroke(dp(1), 0x33FFFFFF)
-    }
-    private fun button(s: String, bg: Int = blue, click: () -> Unit) = MaterialButton(this).apply {
-        text = s; isAllCaps = false; cornerRadius = dp(28); minHeight = dp(52)
-        backgroundTintList = ColorStateList.valueOf(bg); setTextColor(white)
-        setOnClickListener { click() }
-    }
+    private fun shape(c: Int, r: Int) = GradientDrawable().apply { setColor(c); cornerRadius = dp(r).toFloat() }
+    private fun text(s: String, sp: Float, c: Int = color(M.attr.colorOnSurface)) =
+        TextView(this).apply { text = s; textSize = sp; setTextColor(c) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        pickFor = SpecialTrail.values().firstOrNull { it.id == savedInstanceState?.getString("pick") }
+        pickFor = trails.firstOrNull { it.id == savedInstanceState?.getString("pick") }
+        front = Prefs.trail(this).ordinal
         setContentView(buildUi())
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
     }
@@ -113,179 +92,216 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() { ui.removeCallbacksAndMessages(null); super.onPause() }
 
     private fun buildUi(): View {
-        val root = FrameLayout(this).apply {
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xFF2A6BE6.toInt(), 0xFF2257D6.toInt(), 0xFF3A5BB8.toInt()))
-        }
+        val root = column().apply { setBackgroundColor(color(M.attr.colorSurface)) }
+        val pages = FrameLayout(this)
 
-        // ── halaman Trail ──
-        val home = column().apply { setPadding(0, dp(16), 0, dp(92)) }
-        val head = LinearLayout(this).apply { setPadding(dp(24), 0, dp(20), 0); gravity = Gravity.CENTER_VERTICAL }
+        // ── Trail: tumpukan kartu ──
+        val trailPage = column()
+        val top = LinearLayout(this).apply { setPadding(dp(24), dp(16), dp(12), 0); gravity = Gravity.CENTER_VERTICAL }
         val titles = column()
-        titles.addView(text("Custom Tap Trail", 27f, bold = true))
-        titles.addView(text("Ganti show tap mu", 24f, 0x99FFFFFF.toInt()))
-        head.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
-        offBtn = button("Matikan", 0x33FFFFFF) { TrailService.stop(this); ui.postDelayed({ refresh() }, 400) }
-        head.addView(offBtn)
-        home.addView(head, lp())
-        carousel = RecyclerView(this).apply {
-            clipToPadding = false
-            layoutManager = CarouselLayoutManager(HeroCarouselStrategy()).apply {
-                carouselAlignment = CarouselLayoutManager.ALIGNMENT_CENTER
-            }
-            adapter = Cards()
+        titles.addView(text("Custom Tap Trail", 26f, color(androidx.appcompat.R.attr.colorPrimary)))
+        titles.addView(text("Ganti show tap mu", 15f, color(M.attr.colorOnSurfaceVariant)))
+        top.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
+        val hit = FrameLayout(this).apply { contentDescription = "Status trail"; setOnClickListener { statusDialog() } }
+        dot = View(this)
+        hit.addView(dot, FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER))
+        top.addView(hit, LinearLayout.LayoutParams(dp(48), dp(48)))
+        trailPage.addView(top, lp())
+        val stack = FrameLayout(this).apply { clipChildren = false }
+        trails.forEach { t ->
+            val c = Card(t); cards.add(c)
+            stack.addView(c.box, FrameLayout.LayoutParams((resources.displayMetrics.widthPixels * 0.72f).toInt(), -1, Gravity.CENTER_HORIZONTAL))
         }
-        snap.attachToRecyclerView(carousel)
-        carousel.scrollToPosition(Prefs.trail(this).ordinal)
-        home.addView(carousel, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(16) })
-        counter = text("", 12f, 0xB3FFFFFF.toInt()).apply { gravity = Gravity.CENTER }
-        home.addView(counter, lp(8))
+        trailPage.addView(stack, LinearLayout.LayoutParams(-1, 0, 1f).apply { setMargins(0, dp(20), 0, dp(28)) })
+        home = trailPage
+        arrange(false)
 
-        // ── halaman Pengaturan ──
-        val col = column().apply { setPadding(dp(20), dp(20), dp(20), dp(100)) }
-        col.addView(text("Pengaturan", 27f, bold = true))
-        val sw = column().apply { background = glass(24); setPadding(dp(18), dp(8), dp(18), dp(8)) }
-        fun toggle(s: String, init: Boolean, set: (Boolean) -> Unit) = sw.addView(MaterialSwitch(this).apply {
-            text = s; setTextColor(white); isChecked = init; minHeight = dp(64)
-            setOnCheckedChangeListener { _, on -> set(on); TrailService.reload(this@MainActivity) }
-        }, lp())
-        toggle("Matikan lingkaran Show taps bawaan saat aktif", Prefs.hideTaps(this)) { Prefs.setHideTaps(this, it) }
-        toggle("Nyalakan lagi Show taps saat Touch Trail dimatikan", Prefs.restoreTaps(this)) { Prefs.setRestoreTaps(this, it) }
-        toggle("Suara \"ehe\" saat jari lepas (Paimon Trail)", Prefs.sound(this)) { Prefs.setSound(this, it) }
-        col.addView(sw, lp(16))
-        fun item(s: String, click: () -> Unit) = col.addView(button(s, 0x40000000, click), lp(10))
-        item("Hubungkan ADB (tanpa Shizuku)") { pairAdb() }
-        item("Buka Opsi Developer") {
-            try { startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
-            catch (_: Exception) { toast("Opsi Developer belum aktif") }
+        val settings = settingsPage()
+        settings.visibility = View.GONE
+        pages.addView(trailPage); pages.addView(settings)
+        root.addView(pages, LinearLayout.LayoutParams(-1, 0, 1f))
+        val nav = BottomNavigationView(this)
+        nav.menu.add(0, 1, 0, "Trail").setIcon(R.drawable.ic_trail)
+        nav.menu.add(0, 2, 1, "Pengaturan").setIcon(R.drawable.ic_settings)
+        nav.setOnItemSelectedListener {
+            trailPage.visibility = if (it.itemId == 1) View.VISIBLE else View.GONE
+            settings.visibility = if (it.itemId == 2) View.VISIBLE else View.GONE
+            true
         }
-        item("Tes root") {
-            Thread { val ok = Privileged.rootAvailable()
-                runOnUiThread { toast(if (ok) "Root tersedia" else "Root tidak tersedia") } }.start()
-        }
-        item("Cek update") { checkUpdate() }
-        item("Tentang") {
-            dialog("Tentang", "Custom Tap Trail ${BuildConfig.VERSION_NAME}\nPengganti Show taps dengan jejak sentuhan. Jejak berasal dari Geez Launcher.\nLisensi GPL-3.0.")
-        }
-        item("Kredit library") {
-            dialog("Kredit library", "AndroidX Core, AppCompat, RecyclerView (Apache 2.0)\nMaterial Components for Android (Apache 2.0)\nKotlin (Apache 2.0)\nShizuku API oleh RikkaApps (MIT)\nlibadb-android dan sun-security-android oleh Muntashir Al-Islam\nConscrypt (Apache 2.0)\nData kartu: YGOPRODeck\nGambar belakang kartu: Yugipedia/Fandom")
-        }
-        val settings = ScrollView(this).apply { addView(col) }
-
-        // ── navigasi ──
-        val nav = LinearLayout(this).apply { background = glass(40); setPadding(dp(6), dp(4), dp(6), dp(4)) }
-        listOf("Trail" to R.drawable.ic_trail, "Pengaturan" to R.drawable.ic_settings).forEachIndexed { i, (name, ic) ->
-            val b = button(name, 0) { show(i) }.apply { setIconResource(ic) }
-            tabs.add(b); nav.addView(b, LinearLayout.LayoutParams(dp(148), -2))
-        }
-        listOf(home, settings).forEach { pages.add(it); root.addView(it) }
-        root.addView(nav, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(16) })
-        show(0)
+        root.addView(nav, lp())
         return root
     }
 
-    private fun show(n: Int) {
-        pages.forEachIndexed { i, v -> v.visibility = if (i == n) View.VISIBLE else View.GONE }
-        tabs.forEachIndexed { i, b -> b.backgroundTintList = ColorStateList.valueOf(if (i == n) 0x40FFFFFF else 0) }
+    /** Posisi tiap kartu relatif terhadap kartu depan (melingkar): kiri dan kanan mengintip di belakang. */
+    private fun arrange(animate: Boolean) {
+        val n = trails.size
+        cards.forEachIndexed { i, c ->
+            var d = (i - front + n) % n
+            if (d > n / 2) d -= n
+            val far = abs(d)
+            c.box.visibility = if (far <= 2) View.VISIBLE else View.INVISIBLE
+            c.box.translationZ = dp(10 - far * 3).toFloat()
+            if (d != 0) c.canvas.setTrail(c.trail, Prefs.config(this, c.trail)) // hentikan animasi kartu belakang
+            c.box.animate().translationX(dp(26 * d).toFloat()).scaleX(1f - far * 0.08f).scaleY(1f - far * 0.08f)
+                .setDuration(if (animate) 260L else 0L).start()
+        }
+        step = 0
+    }
+
+    private inner class Card(val trail: SpecialTrail) {
+        val box = FrameLayout(this@MainActivity)
+        private val img = ImageView(this@MainActivity).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+        val canvas = TrailCanvasView(this@MainActivity).apply { releaseDelayMs = 300L }
+
+        init {
+            box.background = shape(color(M.attr.colorSurfaceInverse), 24)
+            box.clipToOutline = true
+            box.addView(img, FrameLayout.LayoutParams(-1, -1))
+            box.addView(canvas, FrameLayout.LayoutParams(-1, -1))
+            val title = text(trail.title, 22f, color(M.attr.colorOnSurfaceInverse))
+            title.setPadding(dp(20), dp(40), dp(20), dp(20))
+            val base = color(M.attr.colorSurfaceInverse)
+            title.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(base and 0x00FFFFFF, base))
+            box.addView(title, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+            canvas.setTrail(trail, Prefs.config(this@MainActivity, trail))
+            load()
+            gestures()
+        }
+
+        fun load() {
+            img.setImageDrawable(null)
+            val f = image(trail)
+            if (f.exists()) try {
+                if (Build.VERSION.SDK_INT >= 28)
+                    img.setImageDrawable(ImageDecoder.decodeDrawable(ImageDecoder.createSource(f)) { d, info, _ ->
+                        d.setTargetSampleSize(max(1, info.size.width / 720))
+                    })
+                else img.setImageBitmap(BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = 2 }))
+            } catch (_: Exception) { }
+        }
+
+        private fun gestures() {
+            var startX = 0f
+            var dragging = false
+            val detector = GestureDetector(this@MainActivity, object : GestureDetector.SimpleOnGestureListener() {
+                override fun onDown(e: MotionEvent) = true
+                override fun onSingleTapUp(e: MotionEvent): Boolean {
+                    if (front == trail.ordinal) sheet(trail) else { front = trail.ordinal; arrange(true) }
+                    return true
+                }
+                override fun onLongPress(e: MotionEvent) { if (front == trail.ordinal) pickImage(trail) }
+            })
+            box.setOnTouchListener { v, e ->
+                detector.onTouchEvent(e)
+                val dx = e.rawX - startX
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> { startX = e.rawX; dragging = false }
+                    MotionEvent.ACTION_MOVE -> if (front == trail.ordinal && (dragging || abs(dx) > dp(12))) {
+                        dragging = true; v.translationX = dx
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (dragging) {
+                        if (e.actionMasked == MotionEvent.ACTION_UP && abs(dx) > dp(70))
+                            front = (front + (if (dx < 0) 1 else -1) + trails.size) % trails.size
+                        arrange(true)
+                    }
+                }
+                true
+            }
+        }
+    }
+
+    private fun sheet(t: SpecialTrail) {
+        val dialog = BottomSheetDialog(this)
+        val col = column().apply { setPadding(dp(24), dp(24), dp(24), dp(24)) }
+        col.addView(text(t.title, 22f))
+        var cfg = Prefs.config(this, t)
+        fun save(c: TrailConfig) { cfg = c; Prefs.setConfig(this, t, c); cards[t.ordinal].canvas.setTrail(t, c) }
+        fun slider(title: String, from: Float, to: Float, step: Float, v: Float, change: (Float) -> Unit) {
+            col.addView(text(title, 14f), lp(8))
+            col.addView(Slider(this).apply {
+                valueFrom = from; valueTo = to; stepSize = step
+                value = (from + ((v - from) / step).roundToInt() * step).coerceIn(from, to)
+                addOnChangeListener { _, x, user -> if (user) change(x) }
+            }, lp())
+        }
+        slider("Ukuran", 0.5f, 2f, 0.05f, cfg.size) { save(cfg.copy(size = it)) }
+        if (t == SpecialTrail.YUGIOH) col.addView(MaterialSwitch(this).apply {
+            text = "Aura atribut kartu"; isChecked = cfg.aura
+            setOnCheckedChangeListener { _, on -> save(cfg.copy(aura = on)) }
+        }, lp(8))
+        else slider("Hue", 0f, 359f, 1f, cfg.hue.toFloat()) { save(cfg.copy(hue = it.roundToInt())) }
+        slider("Panjang", 0.5f, 2f, 0.05f, cfg.length) { save(cfg.copy(length = it)) }
+        slider("Waktu pudar", 0.5f, 2f, 0.05f, cfg.fade) { save(cfg.copy(fade = it)) }
+        col.addView(MaterialButton(this).apply { text = "Terapkan"; setOnClickListener { applyTrail(t); dialog.dismiss() } }, lp(12))
+        col.addView(MaterialButton(this, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
+            text = "Ganti gambar kartu"; setOnClickListener { dialog.dismiss(); pickImage(t) }
+        }, lp())
+        dialog.setOnDismissListener { if (t == Prefs.trail(this)) TrailService.reload(this) }
+        dialog.setContentView(ScrollView(this).apply { addView(col) })
+        dialog.behavior.skipCollapsed = true
+        dialog.behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
+        dialog.show()
+    }
+
+    // ── Pengaturan ──
+    private fun settingsPage(): View {
+        val col = column().apply { setPadding(dp(20), dp(20), dp(20), dp(24)) }
+        col.addView(text("Pengaturan", 20f).apply { gravity = Gravity.CENTER }, lp())
+        val app = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        app.addView(ImageView(this).apply { setImageResource(R.mipmap.ic_launcher) }, LinearLayout.LayoutParams(dp(64), dp(64)))
+        val names = column().apply { setPadding(dp(16), 0, 0, 0) }
+        names.addView(text("Custom Tap Trail", 22f))
+        names.addView(text("Versi ${BuildConfig.VERSION_NAME}", 14f, color(M.attr.colorOnSurfaceVariant)))
+        app.addView(names)
+        col.addView(app, lp(24))
+
+        fun icon(tv: TextView, res: Int) {
+            tv.setCompoundDrawablesRelativeWithIntrinsicBounds(res, 0, 0, 0)
+            tv.compoundDrawablePadding = dp(16)
+            tv.compoundDrawableTintList = ColorStateList.valueOf(color(M.attr.colorOnSurfaceVariant))
+        }
+        col.addView(text("Jejak sentuh", 14f, color(M.attr.colorOnSurfaceVariant)), lp(28))
+        fun toggle(s: String, res: Int, init: Boolean, set: (Boolean) -> Unit) = col.addView(MaterialSwitch(this).apply {
+            text = s; textSize = 16f; isChecked = init; minHeight = dp(68); setPadding(dp(16), 0, dp(16), 0); icon(this, res)
+            setOnCheckedChangeListener { _, on -> set(on); TrailService.reload(this@MainActivity) }
+        }, lp())
+        toggle("Sembunyikan Show taps bawaan", R.drawable.ic_hide, Prefs.hideTaps(this)) { Prefs.setHideTaps(this, it) }
+        toggle("Pulihkan Show taps saat mati", R.drawable.ic_restore, Prefs.restoreTaps(this)) { Prefs.setRestoreTaps(this, it) }
+        toggle("Suara \"ehe\" (Paimon)", R.drawable.ic_sound, Prefs.sound(this)) { Prefs.setSound(this, it) }
+
+        col.addView(text("Lainnya", 14f, color(M.attr.colorOnSurfaceVariant)), lp(20))
+        val box = column().apply { background = shape(color(M.attr.colorSecondaryContainer), 24) }
+        fun row(s: String, res: Int, click: () -> Unit) {
+            val r = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), 0, dp(20), 0); setOnClickListener { click() }
+            }
+            val label = text(s, 16f, color(M.attr.colorOnSecondaryContainer)).also { icon(it, res) }
+            r.addView(label, LinearLayout.LayoutParams(0, -2, 1f))
+            r.addView(text("›", 24f, color(M.attr.colorOnSecondaryContainer)))
+            box.addView(r, lp(0, dp(60)))
+        }
+        row("Hubungkan ADB", R.drawable.ic_link) { pairAdb() }
+        row("Opsi Developer", R.drawable.ic_code) {
+            try { startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
+            catch (_: Exception) { toast("Opsi Developer belum aktif") }
+        }
+        row("Tes root", R.drawable.ic_root) {
+            Thread { val ok = Privileged.rootAvailable()
+                runOnUiThread { toast(if (ok) "Root tersedia" else "Root tidak tersedia") } }.start()
+        }
+        row("Cek update", R.drawable.ic_update) { checkUpdate() }
+        row("Tentang", R.drawable.ic_info) {
+            dialog("Tentang", "Custom Tap Trail ${BuildConfig.VERSION_NAME}\nPengganti Show taps dengan jejak sentuhan. Jejak berasal dari Geez Launcher.\nLisensi GPL-3.0.")
+        }
+        row("Kredit library", R.drawable.ic_heart) {
+            dialog("Kredit library", "AndroidX (Apache 2.0)\nMaterial Components (Apache 2.0)\nKotlin (Apache 2.0)\nShizuku API oleh RikkaApps (MIT)\nlibadb-android dan sun-security-android oleh Muntashir Al-Islam\nConscrypt (Apache 2.0)\nData kartu: YGOPRODeck\nBelakang kartu: Yugipedia/Fandom")
+        }
+        col.addView(box, lp(8))
+        return ScrollView(this).apply { addView(col) }
     }
 
     private fun dialog(title: String, msg: String) {
         MaterialAlertDialogBuilder(this).setTitle(title).setMessage(msg).setPositiveButton("Tutup", null).show()
-    }
-
-    // ── kartu carousel ──
-    private inner class Card(val box: MaskableFrameLayout) : RecyclerView.ViewHolder(box) {
-        lateinit var trail: SpecialTrail
-        val img = ImageView(this@MainActivity).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
-        val canvas = TrailCanvasView(this@MainActivity).apply { releaseDelayMs = 300L }
-        val status = button("", orange) {}.apply { textSize = 12f }
-        val name = text("", 21f, bold = true)
-        val hint = text("Tahan kartu untuk ganti gambar", 12f, 0xB3FFFFFF.toInt())
-        val panel = column()
-        val size = slider("Ukuran", 0.5f, 2f, 0.05f) { c, v -> c.copy(size = v) }
-        val hue = slider("Hue", 0f, 359f, 1f) { c, v -> c.copy(hue = v.roundToInt()) }
-        val length = slider("Panjang", 0.5f, 2f, 0.05f) { c, v -> c.copy(length = v) }
-        val fade = slider("Waktu pudar", 0.5f, 2f, 0.05f) { c, v -> c.copy(fade = v) }
-        val aura = MaterialSwitch(this@MainActivity).apply { text = "Aura atribut kartu"; setTextColor(white) }
-        val applyBtn: MaterialButton = button("Terapkan") { applyTrail(trail) }
-
-        init {
-            box.addView(img, FrameLayout.LayoutParams(-1, -1))
-            box.addView(canvas, FrameLayout.LayoutParams(-1, -1))
-            panel.setPadding(dp(16), dp(40), dp(16), dp(14))
-            panel.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(0x00102050, 0xD9102050.toInt(), 0xF2102050.toInt()))
-            panel.addView(name); panel.addView(hint)
-            listOf(size, hue, length, fade).forEach { panel.addView(it.parent as View, lp()) }
-            panel.addView(aura, 4, lp())
-            panel.addView(applyBtn, lp(6))
-            box.addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
-            box.addView(status, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(10) })
-            box.setOnLongClickListener { pickImage(trail); true }
-            aura.setOnCheckedChangeListener { b, on -> if (b.isPressed) { save { it.copy(aura = on) }; reloadIfActive() } }
-        }
-
-        private fun slider(title: String, from: Float, to: Float, step: Float, change: (TrailConfig, Float) -> TrailConfig): Slider {
-            val row = LinearLayout(this@MainActivity).apply { gravity = Gravity.CENTER_VERTICAL }
-            val s = Slider(this@MainActivity).apply { valueFrom = from; valueTo = to; stepSize = step; value = from }
-            row.addView(text(title, 12f), LinearLayout.LayoutParams(dp(80), -2))
-            row.addView(s, LinearLayout.LayoutParams(0, -2, 1f))
-            s.addOnChangeListener { _, v, user -> if (user) save { change(it, v) } }
-            s.addOnSliderTouchListener(object : Slider.OnSliderTouchListener {
-                override fun onStartTrackingTouch(slider: Slider) {}
-                override fun onStopTrackingTouch(slider: Slider) { reloadIfActive() }
-            })
-            return s
-        }
-
-        private fun save(f: (TrailConfig) -> TrailConfig) {
-            val c = f(Prefs.config(this@MainActivity, trail))
-            Prefs.setConfig(this@MainActivity, trail, c)
-            canvas.setTrail(trail, c)
-        }
-        private fun reloadIfActive() { if (trail == Prefs.trail(this@MainActivity)) TrailService.reload(this@MainActivity) }
-
-        fun bind(t: SpecialTrail) {
-            trail = t
-            val c = Prefs.config(this@MainActivity, t)
-            fun put(s: Slider, v: Float) {
-                s.value = (s.valueFrom + ((v - s.valueFrom) / s.stepSize).roundToInt() * s.stepSize).coerceIn(s.valueFrom, s.valueTo)
-            }
-            put(size, c.size); put(hue, c.hue.toFloat()); put(length, c.length); put(fade, c.fade)
-            val ygo = t == SpecialTrail.YUGIOH
-            (hue.parent as View).visibility = if (ygo) View.GONE else View.VISIBLE
-            aura.visibility = if (ygo) View.VISIBLE else View.GONE
-            aura.isChecked = c.aura
-            name.text = t.title
-            val base = floatArrayOf((t.ordinal * 51f + 200f) % 360f, 0.6f, 0.45f)
-            img.background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                intArrayOf(android.graphics.Color.HSVToColor(base), 0xFF0B1638.toInt()))
-            img.setImageDrawable(null)
-            val f = image(t)
-            if (f.exists()) try {
-                if (Build.VERSION.SDK_INT >= 28)
-                    img.setImageDrawable(ImageDecoder.decodeDrawable(ImageDecoder.createSource(f)) { d, info, _ ->
-                        d.setTargetSampleSize(max(1, info.size.width / 1080))
-                    })
-                else img.setImageBitmap(BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = 2 }))
-            } catch (_: Exception) { }
-            canvas.setTrail(t, c)
-            showStatus(this)
-        }
-    }
-
-    private inner class Cards : RecyclerView.Adapter<Card>() {
-        override fun getItemCount() = trails.size
-        override fun onCreateViewHolder(p: ViewGroup, type: Int) = Card(MaskableFrameLayout(p.context).apply {
-            layoutParams = RecyclerView.LayoutParams((resources.displayMetrics.widthPixels * 0.82f).toInt(), -1)
-            shapeAppearanceModel = ShapeAppearanceModel().withCornerSize(dp(28).toFloat())
-        })
-        override fun onBindViewHolder(h: Card, i: Int) = h.bind(trails[i])
-    }
-
-    private fun centered(): Card? {
-        val v = carousel.layoutManager?.let { snap.findSnapView(it) } ?: return null
-        return carousel.getChildViewHolder(v) as? Card
     }
 
     private fun pickImage(t: SpecialTrail) {
@@ -293,7 +309,7 @@ class MainActivity : AppCompatActivity() {
         if (!image(t).exists()) return picker.launch("image/*")
         MaterialAlertDialogBuilder(this).setTitle("Gambar kartu")
             .setItems(arrayOf("Pilih gambar lain", "Hapus gambar")) { _, i ->
-                if (i == 0) picker.launch("image/*") else { image(t).delete(); carousel.adapter?.notifyDataSetChanged() }
+                if (i == 0) picker.launch("image/*") else { image(t).delete(); cards[t.ordinal].load() }
             }.show()
     }
 
@@ -302,6 +318,38 @@ class MainActivity : AppCompatActivity() {
         if (!Settings.canDrawOverlays(this)) { toast("Beri izin tampil di atas aplikasi lain dulu"); openOverlay() }
         else if (TrailService.running) TrailService.reload(this) else TrailService.start(this)
         ui.postDelayed({ refresh() }, 600)
+    }
+
+    /** Titik status: hijau aktif, kuning memulai, merah gagal, abu-abu mati. */
+    private fun refresh() {
+        val s = TrailService.status
+        val c = when {
+            !TrailService.running -> color(M.attr.colorOutlineVariant)
+            s.startsWith("Aktif") -> 0xFF2E9D4E.toInt()
+            s.startsWith("Memulai") -> 0xFFE8A100.toInt()
+            else -> color(androidx.appcompat.R.attr.colorError)
+        }
+        dot.background = shape(c, 7)
+    }
+
+    private fun statusDialog() {
+        val shizuku = packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+        val (label, action) = when {
+            !Settings.canDrawOverlays(this) -> "Beri izin overlay" to { openOverlay() }
+            Privileged.shizukuGranted() || Adb.paired -> null to {}
+            Privileged.shizukuRunning() -> "Beri izin Shizuku" to {
+                try { Shizuku.requestPermission(100) } catch (_: Throwable) { }
+            }
+            shizuku != null -> "Buka Shizuku" to { startActivity(shizuku) }
+            Build.VERSION.SDK_INT >= 30 -> "Hubungkan ADB" to { pairAdb() }
+            else -> "Unduh Shizuku" to { open("https://shizuku.rikka.app/download/") }
+        }
+        val b = MaterialAlertDialogBuilder(this).setTitle("Status")
+            .setMessage(if (TrailService.running) TrailService.status else "Trail mati. Pilih kartu lalu tekan Terapkan.")
+            .setPositiveButton("Tutup", null)
+        if (label != null) b.setNeutralButton(label) { _, _ -> action() }
+        if (TrailService.running) b.setNegativeButton("Matikan trail") { _, _ -> TrailService.stop(this); ui.postDelayed({ refresh() }, 400) }
+        b.show()
     }
 
     private fun pairAdb() {
@@ -316,30 +364,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun openOverlay() =
         startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-
-    private fun refresh() {
-        offBtn.visibility = if (TrailService.running) View.VISIBLE else View.GONE
-        for (i in 0 until carousel.childCount) (carousel.getChildViewHolder(carousel.getChildAt(i)) as? Card)?.let { showStatus(it) }
-    }
-
-    private fun showStatus(h: Card) {
-        val shizuku = packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
-        val (s, action) = when {
-            !Settings.canDrawOverlays(this) -> "Izinkan tampil di atas app" to { openOverlay() }
-            Privileged.shizukuGranted() ->
-                (if (TrailService.running) "Trail: ${TrailService.status}" else "Siap, tekan Terapkan") to {}
-            Privileged.shizukuRunning() -> "Beri izin Shizuku" to {
-                try { Shizuku.requestPermission(100) } catch (_: Throwable) { }
-            }
-            Adb.paired -> (if (TrailService.running) "Trail: ${TrailService.status}" else "ADB siap, tekan Terapkan") to {}
-            Build.VERSION.SDK_INT >= 30 -> "Hubungkan ADB" to { pairAdb() }
-            shizuku != null -> "Buka Shizuku" to { startActivity(shizuku) }
-            else -> "Unduh Shizuku" to { open("https://shizuku.rikka.app/download/") }
-        }
-        h.status.text = s
-        h.status.setOnClickListener { action() }
-        h.applyBtn.text = if (TrailService.running && h.trail == Prefs.trail(this)) "Diterapkan ✓" else "Terapkan"
-    }
 
     private fun checkUpdate() {
         val repo = BuildConfig.REPO
