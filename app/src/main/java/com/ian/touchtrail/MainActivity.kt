@@ -15,7 +15,7 @@ import android.widget.*
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.R as M
-import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.google.android.material.navigationrail.NavigationRailView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -131,7 +131,8 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() { ui.removeCallbacksAndMessages(null); super.onPause() }
 
     private fun buildUi(): View {
-        val root = column().apply { setBackgroundColor(color(M.attr.colorSurface)) }
+        // navigation rail di kiri, halaman di kanan
+        val root = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(color(M.attr.colorSurface)) }
         val pages = FrameLayout(this)
 
         // ── Trail: tumpukan kartu ──
@@ -149,7 +150,7 @@ class MainActivity : AppCompatActivity() {
         val stack = FrameLayout(this).apply { clipChildren = false }
         trails.forEach { t ->
             val c = Card(t); cards.add(c)
-            stack.addView(c.box, FrameLayout.LayoutParams((resources.displayMetrics.widthPixels * 0.72f).toInt(), -1, Gravity.CENTER_HORIZONTAL))
+            stack.addView(c.box, FrameLayout.LayoutParams(((resources.displayMetrics.widthPixels - dp(88)) * 0.72f).toInt(), -1, Gravity.CENTER_HORIZONTAL))
         }
         trailPage.addView(stack, LinearLayout.LayoutParams(-1, 0, 1f).apply { setMargins(0, dp(20), 0, dp(8)) })
         applyBtn = MaterialButton(this).apply {
@@ -174,8 +175,7 @@ class MainActivity : AppCompatActivity() {
         geezPage = geezPg
         settings.visibility = View.GONE
         pages.addView(geezPg); pages.addView(trailPage); pages.addView(settings)
-        root.addView(pages, LinearLayout.LayoutParams(-1, 0, 1f))
-        val nav = BottomNavigationView(this)
+        val nav = NavigationRailView(this).apply { menuGravity = Gravity.CENTER }
         nav.menu.add(0, 0, 0, "Geez Trail").setIcon(R.drawable.ic_geez)
         nav.menu.add(0, 1, 1, L.t("Trail")).setIcon(R.drawable.ic_trail)
         nav.menu.add(0, 2, 2, L.t("Pengaturan")).setIcon(R.drawable.ic_settings)
@@ -187,7 +187,8 @@ class MainActivity : AppCompatActivity() {
             true
         }
         nav.selectedItemId = tab
-        root.addView(nav, lp())
+        root.addView(nav, LinearLayout.LayoutParams(-2, -1))
+        root.addView(pages, LinearLayout.LayoutParams(0, -1, 1f))
         return root
     }
 
@@ -196,19 +197,19 @@ class MainActivity : AppCompatActivity() {
         val page = column()
         page.addView(text("Geez Trail", 26f, color(androidx.appcompat.R.attr.colorPrimary)).apply { setPadding(dp(24), dp(16), dp(24), 0) }, lp())
 
-        geezCard = FrameLayout(this).apply { background = shape(color(M.attr.colorSurfaceInverse), 24); clipToOutline = true }
+        geezCard = FrameLayout(this).apply { background = shape(GEEZ_BG, 24); clipToOutline = true }
+        geezCard.addView(GridBackground(), FrameLayout.LayoutParams(-1, -1))
         geezCanvas = TrailCanvasView(this).apply { releaseDelayMs = 300L; selfTouch = true }
         geezCanvas.setOnTouchListener { _, _ -> geezTouched = SystemClock.uptimeMillis(); false }
         geezCanvas.setTrail(geezSel, Prefs.geezConfig(this))
         geezCard.addView(geezCanvas, FrameLayout.LayoutParams(-1, -1))
-        geezTitle = text(geezSel.title, 20f, color(M.attr.colorOnSurfaceInverse))
+        geezTitle = text(geezSel.title, 20f, 0xFFFFFFFF.toInt())
         geezTitle.setPadding(dp(20), dp(32), dp(20), dp(16))
-        val base = color(M.attr.colorSurfaceInverse)
-        geezTitle.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(base and 0x00FFFFFF, base))
+        geezTitle.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(GEEZ_BG and 0x00FFFFFF, GEEZ_BG))
         geezCard.addView(geezTitle, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         // tombol setelan bulat kecil di pojok kanan atas
         val gear = FrameLayout(this).apply {
-            background = shape(0x66000000, 18); contentDescription = L.t("Pengaturan Geez Trail")
+            background = shape(0x33FFFFFF, 18); contentDescription = L.t("Pengaturan Geez Trail")
             setOnClickListener { toggleGeezPanel() }
         }
         gear.addView(ImageView(this).apply { setImageResource(R.drawable.ic_settings); imageTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt()) },
@@ -216,15 +217,22 @@ class MainActivity : AppCompatActivity() {
         geezCard.addView(gear, FrameLayout.LayoutParams(dp(36), dp(36), Gravity.TOP or Gravity.END).apply { setMargins(0, dp(12), dp(12), 0) })
         page.addView(geezCard, LinearLayout.LayoutParams(-1, dp(250)).apply { setMargins(dp(20), dp(12), dp(20), dp(8)) })
 
-        val grid = GridLayout(this).apply { columnCount = 3; setPadding(dp(16), dp(4), dp(16), dp(8)) }
-        geezAll.forEach { t ->
-            val tile = text(t.title, 13f).apply {
-                gravity = Gravity.CENTER; setPadding(dp(6), dp(4), dp(6), dp(4)); minHeight = dp(52); maxLines = 2
-                setOnClickListener { selectGeez(t) }
+        // connected button group: tiap baris 3 tombol berdempetan (jarak 2dp), ujung luar bulat penuh
+        val grid = column().apply { setPadding(dp(16), dp(4), dp(16), dp(8)) }
+        geezAll.toList().chunked(3).forEach { rowItems ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            rowItems.forEachIndexed { i, t ->
+                val tile = text(t.title, 13f).apply {
+                    gravity = Gravity.CENTER; setPadding(dp(8), dp(4), dp(8), dp(4)); maxLines = 2
+                    setOnClickListener { selectGeez(t) }
+                }
+                geezTiles[t] = tile
+                geezPos[t] = Triple(i == 0, i == rowItems.size - 1, 0)
+                row.addView(tile, LinearLayout.LayoutParams(0, dp(52), 1f).apply {
+                    if (i > 0) marginStart = dp(2)
+                })
             }
-            geezTiles[t] = tile
-            grid.addView(tile, GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED, GridLayout.FILL, 1f))
-                .apply { width = 0; setMargins(dp(4), dp(4), dp(4), dp(4)) })
+            grid.addView(row, lp(6))
         }
         page.addView(ScrollView(this).apply { addView(grid) }, LinearLayout.LayoutParams(-1, 0, 1f))
 
@@ -237,11 +245,36 @@ class MainActivity : AppCompatActivity() {
         return page
     }
 
+    /** Latar gelap dengan garis kisi hijau, supaya jejak yang terang tetap kelihatan. */
+    private inner class GridBackground : View(this@MainActivity) {
+        private val line = android.graphics.Paint().apply { color = 0x3322C55E; strokeWidth = dp(1).toFloat() }
+        private val strong = android.graphics.Paint().apply { color = 0x6622C55E; strokeWidth = dp(1).toFloat() }
+        override fun onDraw(c: android.graphics.Canvas) {
+            val gap = dp(24).toFloat()
+            var x = 0f; var i = 0
+            while (x <= width) { c.drawLine(x, 0f, x, height.toFloat(), if (i % 4 == 0) strong else line); x += gap; i++ }
+            var y = 0f; i = 0
+            while (y <= height) { c.drawLine(0f, y, width.toFloat(), y, if (i % 4 == 0) strong else line); y += gap; i++ }
+        }
+    }
+
+    private val GEEZ_BG = 0xFF07100B.toInt()
+    private val geezPos = HashMap<GeezTrail, Triple<Boolean, Boolean, Int>>()
+
     private fun paintGeezTiles() {
         geezTiles.forEach { (t, v) ->
             val on = t == geezSel
-            v.background = shape(color(if (on) M.attr.colorPrimaryContainer else M.attr.colorSurfaceContainerHigh), 14)
-            v.setTextColor(color(if (on) M.attr.colorOnPrimaryContainer else M.attr.colorOnSurface))
+            val (first, last, _) = geezPos[t] ?: Triple(true, true, 0)
+            val full = dp(26).toFloat()
+            val small = dp(8).toFloat()
+            // terpilih: bulat penuh; lainnya: ujung luar bulat, sambungan dalam kecil
+            val l = if (on || first) full else small
+            val r = if (on || last) full else small
+            v.background = GradientDrawable().apply {
+                setColor(color(if (on) androidx.appcompat.R.attr.colorPrimary else M.attr.colorSecondaryContainer))
+                cornerRadii = floatArrayOf(l, l, r, r, r, r, l, l)
+            }
+            v.setTextColor(color(if (on) M.attr.colorOnPrimary else M.attr.colorOnSecondaryContainer))
         }
     }
 
