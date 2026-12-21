@@ -21,7 +21,11 @@ android {
         targetSdk = 34
         versionCode = codeOf(appVersion)
         versionName = appVersion
+        // GITHUB_REPOSITORY diisi otomatis oleh GitHub Actions; dipakai untuk "Cek update"
+        buildConfigField("String", "REPO", "\"${System.getenv("GITHUB_REPOSITORY") ?: ""}\"")
     }
+
+    buildFeatures { buildConfig = true }
 
     // Tanda tangan tetap dari keystore (env diisi oleh GitHub Actions).
     val ksPath = System.getenv("KEYSTORE_PATH")
@@ -59,6 +63,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
+    implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
 }
