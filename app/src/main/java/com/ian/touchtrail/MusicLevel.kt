@@ -33,6 +33,8 @@ object MusicLevel {
     private var error = ""
     private var playing = false
     private var lastCheck = 0L
+    private var lastHash = 0
+    private var changedAt = 0L
 
     // jalur cadangan: LevelHelper dengan hak shell (ADB bawaan)
     @Volatile private var remote: Process? = null
@@ -52,8 +54,22 @@ object MusicLevel {
         enabled = Prefs.musicEq(c) && allowed(c)
     }
 
-    /** 0..1, atau null bila mati, gagal, atau tidak ada suara (trail memakai animasi biasa). */
+    /** 0..1, atau null bila mati, gagal, atau tidak ada suara (batang jadi titik). */
     fun level(band: Int): Float? {
+        val x = measure(band) ?: return null
+        // Visualizer bisa terus mengembalikan data terakhir setelah musik dijeda
+        return if (musicActive(SystemClock.uptimeMillis())) x else null
+    }
+
+    private fun musicActive(now: Long): Boolean {
+        if (now - lastCheck >= 200L) {
+            lastCheck = now
+            playing = app?.getSystemService(AudioManager::class.java)?.isMusicActive == true
+        }
+        return playing
+    }
+
+    private fun measure(band: Int): Float? {
         if (!enabled) return null
         val now = SystemClock.uptimeMillis()
         lastUse = now
@@ -65,18 +81,14 @@ object MusicLevel {
         }
         if (now - lastPoll >= 30L) {
             lastPoll = now
-            try { if (v.getFft(buf) == Visualizer.SUCCESS) read(now) } catch (_: Throwable) { release(); failedAt = now }
+            try { if (v.getFft(buf) == Visualizer.SUCCESS) { if (frozen(buf.contentHashCode(), now)) silence() else read(now) } } catch (_: Throwable) { release(); failedAt = now }
         }
         return if (now - lastSound < 1500L) levels[band % BANDS] else null
     }
 
     /** Cadangan bila Visualizer ditolak HP: hanya tahu ada musik atau tidak, geraknya tidak mengikuti irama. */
     private fun simple(band: Int, now: Long): Float? {
-        if (now - lastCheck >= 200L) {
-            lastCheck = now
-            playing = app?.getSystemService(AudioManager::class.java)?.isMusicActive == true
-        }
-        return if (playing) 0.25f + 0.7f * abs(sin((now % 100_000L) * 0.006f + band * 1.7f)) else null
+        return if (musicActive(now)) 0.25f + 0.7f * abs(sin((now % 100_000L) * 0.006f + band * 1.7f)) else null
     }
 
     /** Untuk ditampilkan di Pengaturan, supaya ketahuan bila HP tidak bisa membaca audio. */
@@ -128,6 +140,7 @@ object MusicLevel {
             if (run != remoteRun) return@post
             val now = SystemClock.uptimeMillis()
             remoteAt = now
+            if (frozen(line.hashCode(), now)) { silence(); return@post }
             for (b in 0 until BANDS) smooth(b, x[b] / 100f, now)
         }
     }
@@ -147,6 +160,17 @@ object MusicLevel {
         // naik cepat, turun pelan
         levels[b] = if (x > levels[b]) x else levels[b] * 0.8f + x * 0.2f
         if (x > 0.15f) lastSound = now
+    }
+
+    /** true bila data sama persis selama 300 ms: audio tidak lagi mengalir. */
+    private fun frozen(hash: Int, now: Long): Boolean {
+        if (hash != lastHash) { lastHash = hash; changedAt = now }
+        return now - changedAt > 300L
+    }
+
+    private fun silence() {
+        levels.fill(0f)
+        lastSound = 0L
     }
 
     private fun watchIdle() {

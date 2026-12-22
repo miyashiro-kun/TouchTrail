@@ -1774,9 +1774,9 @@ class EqualizerTrail(d: Float) : Trail(d) {
             val p = age / life
             val pop = (age / 120f).coerceIn(0f, 1f)
             val al = if (p > 0.6f) (1f - p) / 0.4f else 1f
-            // bila mengikuti musik dan tidak ada sinyal, batang diam pendek
+            // bila mengikuti musik dan tidak ada sinyal, batang jadi titik
             val music = if (MusicLevel.enabled) MusicLevel.level(b.band) ?: 0f else null
-            val h = pop * if (music != null) (8f + 88f * music) * d
+            val h = pop * if (music != null) (0.1f + 96f * music) * d
                 else b.amp * (0.35f + 0.65f * kotlin.math.abs(sin(age * 0.012f + b.phase)))
             hsv[0] = b.hue
             line.color = withAlpha(Color.HSVToColor(hsv), al)
