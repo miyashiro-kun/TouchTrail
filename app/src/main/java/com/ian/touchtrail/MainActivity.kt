@@ -640,7 +640,7 @@ class MainActivity : AppCompatActivity() {
             text = L.t("Aura kartu"); isChecked = cfg.aura; setPadding(dp(8), 0, dp(8), 0)
             setOnCheckedChangeListener { _, on -> save(cfg.copy(aura = on)) }
         }, lp())
-        else slider(L.t("Hue"), 0f, 359f, 1f, cfg.hue.toFloat()) { save(cfg.copy(hue = it.roundToInt())) }
+        else if (t != SpecialTrail.MASK) slider(L.t("Hue"), 0f, 359f, 1f, cfg.hue.toFloat()) { save(cfg.copy(hue = it.roundToInt())) }
         slider(L.t("Panjang"), 0.5f, 2f, 0.05f, cfg.length) { save(cfg.copy(length = it)) }
         slider(L.t("Pudar"), 0.5f, 2f, 0.05f, cfg.fade) { save(cfg.copy(fade = it)) }
         val buttons = LinearLayout(this)

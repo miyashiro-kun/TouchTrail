@@ -15,6 +15,7 @@ class TapApp : Application() {
         PaimonAssets.init(this)
         JellyAssets.init(this)
         YugiohAssets.init(this)
+        MaskAssets.init(this)
         DynamicColors.applyToActivitiesIfAvailable(this)
     }
 }
