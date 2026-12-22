@@ -12,6 +12,9 @@ const N: i32 = LIST.len() as i32;
 // Rasa scroll: makin besar TAU, makin panjang luncurannya (detik).
 const TAU_STEP: f32 = 0.14; // satu klik roda / klik baris
 const TAU_FLING: f32 = 0.32; // lemparan atau roda diputar cepat
+// Kejernihan kaca: makin kecil makin bening
+const FROST: f32 = 0.45; // porsi versi buram di isi kaca (0 = bening total)
+const TINT: f32 = 0.12;  // lapisan gelap tipis supaya teks tetap terbaca
 // Animasi muncul
 const REVEAL_STAGGER: f32 = 0.06; // jeda antar baris, dari tengah ke luar
 const REVEAL_TIME: f32 = 0.30;
@@ -278,25 +281,29 @@ impl Menu {
                 let (x, y, s) = place;
                 // dari koordinat potret ke koordinat baris
                 let to_row = Transform::from_row(1.0 / s, 0.0, 0.0, 1.0 / s, -x / s, -y / s);
-                pm.fill_path(&card, &glass(&back.frost, to_row), FillRule::Winding, id, None);
+                // clear glass: isi memakai potret tajam, hanya diberi sedikit buram
+                pm.fill_path(&card, &glass(&back.sharp, to_row), FillRule::Winding, id, None);
+                let mut haze = glass(&back.frost, to_row);
+                haze.shader.apply_opacity(FROST);
+                pm.fill_path(&card, &haze, FillRule::Winding, id, None);
                 // pembiasan: di cincin tepi, latar tampak melengkung seperti lewat lensa
-                let lens = 7.0 * d;
+                let lens = 9.0 * d;
                 let inner = rounded(w - 2.0 * lens, h - 2.0 * lens, radius - lens)?
                     .transform(Transform::from_translate(lens, lens))?;
                 let mut ring = PathBuilder::new();
                 ring.push_path(&card);
                 ring.push_path(&inner);
-                let bend = to_row.post_translate(-w / 2.0, -h / 2.0).post_scale(0.94, 0.72).post_translate(w / 2.0, h / 2.0);
-                let shader = Pattern::new(back.sharp.as_ref(), SpreadMode::Pad, FilterQuality::Bilinear, 0.6, bend);
+                let bend = to_row.post_translate(-w / 2.0, -h / 2.0).post_scale(0.90, 0.65).post_translate(w / 2.0, h / 2.0);
+                let shader = Pattern::new(back.sharp.as_ref(), SpreadMode::Pad, FilterQuality::Bilinear, 1.0, bend);
                 let paint = Paint { shader, anti_alias: true, ..Default::default() };
                 pm.fill_path(&ring.finish()?, &paint, FillRule::EvenOdd, id, None);
-                pm.fill_path(&card, &solid(26, 20, 40, 0.38), FillRule::Winding, id, None);
+                pm.fill_path(&card, &solid(0, 0, 0, TINT), FillRule::Winding, id, None);
             }
             None => pm.fill_path(&card, &solid(26, 20, 40, 0.93), FillRule::Winding, id, None),
         }
         if focus > 0.0 {
             // sorotan warna trail pada baris tengah
-            pm.fill_path(&card, &solid(c[0], c[1], c[2], 0.28 * focus), FillRule::Winding, id, None);
+            pm.fill_path(&card, &solid(c[0], c[1], c[2], 0.18 * focus), FillRule::Winding, id, None);
         }
         // kilau di bagian atas
         if let Some(paint) = gradient((0.0, 0.0), (0.0, h * 0.6), &[(0.0, 46), (1.0, 0)]) {
@@ -317,8 +324,11 @@ impl Menu {
         let text = &self.labels[i];
         let ts = Transform::from_scale(scale, scale).post_translate(42.0 * d, mid - text.height() as f32 * scale / 2.0);
         let paint = PixmapPaint { quality: FilterQuality::Bilinear, ..Default::default() };
-        let shadow = PixmapPaint { opacity: 0.55, ..paint };
-        pm.draw_pixmap(0, 0, self.shadows[i].as_ref(), &shadow, ts.post_translate(0.0, d), None);
+        // tanpa lapisan abu-abu, keterbacaan dijaga oleh bayangan di sekeliling teks
+        let shadow = PixmapPaint { opacity: 0.45, ..paint };
+        for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (0.0, 2.0)] {
+            pm.draw_pixmap(0, 0, self.shadows[i].as_ref(), &shadow, ts.post_translate(dx * d, dy * d), None);
+        }
         pm.draw_pixmap(0, 0, text.as_ref(), &paint, ts, None);
         if flash > 0.0 {
             pm.fill_path(&card, &solid(255, 255, 255, flash), FillRule::Winding, id, None);
