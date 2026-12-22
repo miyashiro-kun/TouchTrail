@@ -1,0 +1,19 @@
+name: Build PC (Windows)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: pc
+    steps:
+      - uses: actions/checkout@v6
+      - run: cargo build --release
+      - uses: actions/upload-artifact@v6
+        with:
+          name: TouchTrail-PC
+          path: pc/target/release/touchtrail-pc.exe
+          if-no-files-found: error
