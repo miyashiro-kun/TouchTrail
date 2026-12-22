@@ -9,9 +9,11 @@ pub const SPECTRUM: usize = 6;
 const DRAGON: usize = 3;
 const HOLE: usize = 4;
 const CRACK: usize = 5;
+const STORM: usize = 7;
+const SAKURA: usize = 8;
 
 /// Nama dan warna aksen.
-pub const LIST: [(&str, [u8; 3]); 7] = [
+pub const LIST: [(&str, [u8; 3]); 9] = [
     ("Aeon Aha", [224, 32, 44]),
     ("Yu-Gi-Oh!", [201, 166, 107]),
     ("Rasengan", [95, 180, 255]),
@@ -19,6 +21,8 @@ pub const LIST: [(&str, [u8; 3]); 7] = [
     ("Lubang Hitam", [170, 100, 255]),
     ("Kaca Retak", [210, 235, 255]),
     ("Circular Audio Spectrum", [0, 230, 200]),
+    ("Petir", [120, 200, 255]),
+    ("Badai Sakura", [255, 150, 190]),
 ];
 
 type P = (f32, f32);
@@ -28,12 +32,15 @@ struct Orbit { r: f32, a: f32, speed: f32, size: f32 }
 struct Crack { c: P, lines: Vec<Vec<P>>, age: f32 }
 struct Shard { p: [P; 3], c: P, v: P, ang: f32, om: f32, age: f32 }
 struct Burst { c: P, age: f32 }
+struct Petal { r: f32, a: f32, speed: f32, p: P, v: P, age: f32, free: bool }
 
 pub struct Fx {
     d: f32, rng: Rng, time: f32, pressed: bool, last: P, acc: f32,
     target: P, body: Vec<P>, dragon_fade: f32,
     hole: Option<P>, grow: f32, orbits: Vec<Orbit>, bursts: Vec<Burst>,
     cracks: Vec<Crack>, shards: Vec<Shard>,
+    storm: Option<(P, f32)>, strikes: Vec<Burst>,
+    bloom: Option<P>, petals: Vec<Petal>,
 }
 
 fn disc(pm: &mut Pixmap, c: P, r: f32, p: &Paint) {
@@ -53,6 +60,37 @@ fn polyline(pm: &mut Pixmap, pts: &[P], width: f32, p: &Paint) {
     }
 }
 
+/// Pendar lembut yang memudar dari tengah.
+fn glow(pm: &mut Pixmap, c: P, r: f32, [red, green, blue]: [u8; 3], a: f32) {
+    let stop = |p: f32, k: f32| GradientStop::new(p, Color::from_rgba8(red, green, blue, (255.0 * a * k) as u8));
+    let at = Point::from_xy(c.0, c.1);
+    let Some(shader) = RadialGradient::new(at, at, r.max(1.0), vec![stop(0.0, 1.0), stop(0.35, 0.55), stop(1.0, 0.0)], SpreadMode::Pad, Transform::identity()) else { return };
+    disc(pm, c, r, &Paint { shader, anti_alias: true, ..Default::default() });
+}
+
+/// Kilat fraktal: titik tengah digeser berulang, dengan cabang yang menipis.
+fn lightning(pm: &mut Pixmap, r: &mut Rng, a: P, b: P, w: f32, alpha: f32, forks: u8) {
+    let mut pts = vec![a, b];
+    let mut spread = (b.0 - a.0).hypot(b.1 - a.1) * 0.18;
+    for _ in 0..5 {
+        let mut next = vec![pts[0]];
+        for s in pts.windows(2) {
+            next.push(((s[0].0 + s[1].0) / 2.0 + r.r(-spread, spread), (s[0].1 + s[1].1) / 2.0 + r.r(-spread, spread)));
+            next.push(s[1]);
+        }
+        pts = next;
+        spread *= 0.52;
+    }
+    for (width, rgb, k) in [(7.0, 0x2F6BFF, 0.12), (3.2, 0x6FA8FF, 0.35), (1.0, 0xF4FAFF, 1.0)] {
+        polyline(pm, &pts, w * width, &paint(rgb, k * alpha));
+    }
+    for i in 0..forks as usize {
+        let from = pts[6 + i * 8];
+        let end = (from.0 + (b.0 - a.0) * 0.22 + r.r(-70.0, 70.0) * w / 3.6, from.1 + (b.1 - a.1) * 0.22 + r.r(-20.0, 40.0) * w / 3.6);
+        lightning(pm, r, from, end, w * 0.45, alpha * 0.8, 0);
+    }
+}
+
 fn triangle(pm: &mut Pixmap, pts: [P; 3], p: &Paint) {
     if let Some(path) = poly(&pts) {
         pm.fill_path(&path, p, FillRule::Winding, Transform::identity(), None);
@@ -65,6 +103,7 @@ impl Fx {
             d, rng: Rng(seed | 1), time: 0.0, pressed: false, last: (0.0, 0.0), acc: 0.0,
             target: (0.0, 0.0), body: vec![], dragon_fade: 0.0,
             hole: None, grow: 0.0, orbits: vec![], bursts: vec![], cracks: vec![], shards: vec![],
+            storm: None, strikes: vec![], bloom: None, petals: vec![],
         }
     }
 
@@ -75,6 +114,10 @@ impl Fx {
         self.bursts.clear();
         self.cracks.clear();
         self.shards.clear();
+        self.storm = None;
+        self.strikes.clear();
+        self.bloom = None;
+        self.petals.clear();
     }
 
     pub fn drag(&mut self, kind: usize, x: f32, y: f32, first: bool) {
@@ -98,6 +141,11 @@ impl Fx {
                     self.crack((x, y));
                 }
             }
+            STORM => {
+                let charge = match self.storm { Some((_, c)) if !first => c, _ => 0.0 };
+                self.storm = Some(((x, y), charge));
+            }
+            SAKURA => self.bloom = Some((x, y)),
             _ => {}
         }
     }
@@ -180,6 +228,50 @@ impl Fx {
         for b in &mut self.bursts { b.age += dt; }
         self.bursts.retain(|b| b.age < 0.5);
 
+        // petir: daya terkumpul selama ditahan, menyambar saat dilepas
+        if let Some((c, charge)) = self.storm {
+            if held {
+                self.storm = Some((c, (charge + dt * 0.8).min(1.0)));
+            } else {
+                self.strikes.push(Burst { c, age: 0.0 });
+                self.storm = None;
+            }
+        }
+        for b in &mut self.strikes { b.age += dt; }
+        self.strikes.retain(|b| b.age < 0.4);
+
+        // sakura: kelopak berputar mengelilingi kursor, berhamburan saat dilepas
+        if let Some(c) = self.bloom {
+            let r = &mut self.rng;
+            if held {
+                if self.petals.len() < 90 {
+                    self.petals.push(Petal { r: r.r(14.0, 75.0) * d, a: r.r(0.0, TAU), speed: r.r(2.0, 4.5), p: c, v: (0.0, 0.0), age: 0.0, free: false });
+                }
+            } else {
+                for p in self.petals.iter_mut().filter(|p| !p.free) {
+                    let (sin, cos) = p.a.sin_cos();
+                    let push = r.r(60.0, 260.0) * d;
+                    p.v = (cos * push - sin * 90.0 * d, sin * push + cos * 90.0 * d);
+                    p.free = true;
+                    p.age = 0.0;
+                }
+                self.bloom = None;
+            }
+        }
+        for p in &mut self.petals {
+            p.age += dt;
+            p.a += p.speed * dt;
+            if p.free {
+                let sway = (p.age * 4.0 + p.r).sin() * 110.0 * d;
+                p.v = (p.v.0 * (1.0 - 2.2 * dt) + sway * dt, p.v.1 * (1.0 - 2.2 * dt) + 150.0 * d * dt);
+                p.p = (p.p.0 + p.v.0 * dt, p.p.1 + p.v.1 * dt);
+            } else if let Some(c) = self.bloom {
+                let r = p.r * (p.age * 3.0).min(1.0);
+                p.p = (c.0 + p.a.cos() * r, c.1 + p.a.sin() * r * 0.7);
+            }
+        }
+        self.petals.retain(|p| !p.free || p.age < 2.6);
+
         // retakan bertahan sebentar lalu rontok jadi serpihan
         for c in &mut self.cracks { c.age += dt; }
         let (old, keep): (Vec<Crack>, Vec<Crack>) = std::mem::take(&mut self.cracks).into_iter().partition(|c| c.age > 1.4);
@@ -215,6 +307,9 @@ impl Fx {
             .chain(self.bursts.iter().flat_map(move |b| around(b.c, 130.0 * d)))
             .chain(self.cracks.iter().flat_map(|c| c.lines.iter().flatten().copied()))
             .chain(self.shards.iter().map(|s| s.c))
+            .chain(self.storm.into_iter().flat_map(move |s| around(s.0, 90.0 * d)))
+            .chain(self.strikes.iter().flat_map(move |b| [(b.c.0 - 90.0 * d, b.c.1 - 300.0 * d), (b.c.0 + 90.0 * d, b.c.1 + 90.0 * d)]))
+            .chain(self.petals.iter().map(|p| p.p))
     }
 
     pub fn draw(&self, pm: &mut Pixmap, ox: f32, oy: f32) {
@@ -222,6 +317,72 @@ impl Fx {
         self.draw_cracks(pm, &o);
         self.draw_hole(pm, &o);
         self.draw_dragon(pm, &o);
+        self.draw_storm(pm, &o);
+        self.draw_petals(pm, &o);
+    }
+
+    fn draw_storm(&self, pm: &mut Pixmap, o: &dyn Fn(P) -> P) {
+        let d = self.d;
+        // bentuk kilat diacak 24 kali per detik
+        let mut r = Rng(((self.time * 24.0) as u32).wrapping_mul(2_654_435_761) | 1);
+        if let Some((c, charge)) = self.storm {
+            let c = o(c);
+            glow(pm, c, (26.0 + 40.0 * charge) * d, [70, 130, 255], 0.55);
+            for _ in 0..3 + (charge * 4.0) as usize {
+                let (a, len) = (r.r(0.0, TAU), r.r(25.0, 45.0 + 50.0 * charge) * d);
+                let end = (c.0 + a.cos() * len, c.1 + a.sin() * len);
+                lightning(pm, &mut r, c, end, 1.3 * d, 0.95, 1);
+            }
+            glow(pm, c, (9.0 + 9.0 * charge) * d, [235, 245, 255], 1.0);
+        }
+        for b in &self.strikes {
+            let c = o(b.c);
+            // sambaran berkedip: terang, redup, terang lagi, lalu padam
+            let flicker = if (0.07..0.12).contains(&b.age) { 0.3 } else { 1.0 };
+            let a = (1.0 - b.age / 0.4).clamp(0.0, 1.0).sqrt() * flicker;
+            glow(pm, c, 110.0 * d, [90, 150, 255], 0.6 * a);
+            let mut shape = Rng(((b.c.0 * 7.0 + b.c.1) as u32) | 1); // jalur sambaran tetap
+            lightning(pm, &mut shape, (c.0 + 40.0 * d, c.1 - 300.0 * d), c, 3.6 * d, a, 3);
+            for _ in 0..5 {
+                let end = (c.0 + r.r(-80.0, 80.0) * d, c.1 + r.r(-8.0, 28.0) * d);
+                lightning(pm, &mut r, c, end, 1.2 * d, a, 1);
+            }
+            glow(pm, c, 30.0 * d, [255, 255, 255], a);
+        }
+    }
+
+    fn draw_petals(&self, pm: &mut Pixmap, o: &dyn Fn(P) -> P) {
+        let d = self.d;
+        // kelopak sakura: pangkal runcing, badan membulat, ujung bertakik
+        let mut pb = PathBuilder::new();
+        pb.move_to(-9.0, 0.0);
+        pb.cubic_to(-6.0, -7.0, 4.0, -10.0, 9.0, -4.0);
+        pb.line_to(6.0, 0.0);
+        pb.line_to(9.0, 4.0);
+        pb.cubic_to(4.0, 10.0, -6.0, 7.0, -9.0, 0.0);
+        pb.close();
+        let Some(shape) = pb.finish() else { return };
+        for (i, p) in self.petals.iter().enumerate() {
+            let c = o(p.p);
+            let a = if p.free { ((2.6 - p.age) / 0.8).clamp(0.0, 1.0) } else { (p.age * 5.0).min(1.0) };
+            let size = (0.55 + (i * 37 % 17) as f32 / 24.0) * d; // jauh-dekat
+            let phase = i as f32 * 1.7;
+            let (sin, cos) = (phase + p.a * 0.8).sin_cos();
+            // membalik dalam 3D: lebar menyusut saat miring
+            let flip = (phase + self.time * 5.0).cos();
+            let flip = flip.signum() * flip.abs().max(0.18);
+            let ts = Transform::from_row(cos * size, sin * size, -sin * size * flip, cos * size * flip, c.0, c.1);
+            let back = if flip < 0.0 { 14 } else { 0 }; // sisi belakang lebih pucat
+            let stops = vec![
+                GradientStop::new(0.0, Color::from_rgba8(232, 100, 148, (245.0 * a) as u8)),
+                GradientStop::new(0.45, Color::from_rgba8(250, 170 + back, 198 + back, (240.0 * a) as u8)),
+                GradientStop::new(1.0, Color::from_rgba8(255, 234, 241, (235.0 * a) as u8)),
+            ];
+            let Some(shader) = LinearGradient::new(Point::from_xy(-9.0, 0.0), Point::from_xy(9.0, 0.0), stops, SpreadMode::Pad, Transform::identity()) else { continue };
+            pm.fill_path(&shape, &Paint { shader, anti_alias: true, ..Default::default() }, FillRule::Winding, ts, None);
+            let vein = [(-8.0, 0.0), (3.0, 0.0)].map(|(x, y): (f32, f32)| (c.0 + x * cos * size - y * sin, c.1 + x * sin * size + y * cos));
+            polyline(pm, &vein, 0.6 * d, &paint(0xD9648F, 0.45 * a));
+        }
     }
 
     fn draw_cracks(&self, pm: &mut Pixmap, o: &dyn Fn(P) -> P) {
