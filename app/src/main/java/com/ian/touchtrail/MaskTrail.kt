@@ -53,7 +53,7 @@ class MaskTrail(d: Float) : Trail(d) {
     private companion object {
         const val SIDE = 4             // kolom jaring tiap sisi lipatan
         const val MESH_Y = 8
-        const val THICK = 0.11f        // tebal topeng (fraksi tingginya)
+        const val THICK = 0.0715f        // tebal topeng (fraksi tingginya)
         const val LAYERS = 7
         const val BEND = 0.28f         // kemiringan tiap sisi ke belakang
     }
