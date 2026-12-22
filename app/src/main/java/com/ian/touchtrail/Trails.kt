@@ -28,7 +28,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
 
-/** Sembilan Special Trail dari Geez Launcher. */
+/** Special Trail dari Geez Launcher. */
 enum class SpecialTrail(val id: String, val title: String, val desc: String) {
     ASTEROID("asteroid", "Astral Express Trail", "Semburan butiran emas yang menyempit di ujung jari lalu melebar seperti pasir tertiup udara, dengan bara biru yang muncul saat partikel memudar dan asteroid kecil."),
     FLAG("flag", "Sunbringer Flags", "Bendera biru-malam panjang yang berkibar di belakang jarimu, pangkalnya membulat dengan tiga bintang 4 sudut, ujungnya berkobar jadi api bercahaya yang warnanya terus bergeser."),
@@ -38,6 +38,7 @@ enum class SpecialTrail(val id: String, val title: String, val desc: String) {
     GOMU("gomu", "Gomu Gomu no Python", "Lengan karet marun kehitaman mengilap ala Gear 4 yang memanjang berkelok-kelok mengikuti goresan jarimu: awal lengan berwarna kulit lalu haki hitam-merah dengan batas api, asap tebal bergaya anime (cel shading) berkobar ke belakang di pangkal, kepalan berpetir haki di ujung jari, angin asap putih berbentuk sabit (cekungnya menghadap tinju) pecah di ujung lengan setiap beberapa jarak lalu terhempas ke belakang dan memudar, lalu menyentak balik seperti karet saat jari dilepas."),
     YUGIOH("yugioh", "Yu-Gi-Oh! Card Trail", "Kartu Yu-Gi-Oh! keluar satu per satu di sepanjang goresanmu dengan kilau kecil, lalu melayang pelan sambil terbalik dan berputar acak. Sisi belakang memakai punggung kartu Duel Monsters, sisi depan gambar kartu acak dari database YGOPRODeck. Tiap kartu beraura sesuai atributnya (angin, api, air, tanah, cahaya, kegelapan, Divine, Spell, Trap) berupa glow lembut dan sedikit partikel. Setelah beberapa saat kartu pecah berkeping-keping."),
     MASK("mask", "Aeon Aha", "Topeng keluar satu per satu di sepanjang goresanmu dengan sedikit konfeti merah putih, melayang sambil terbalik dan berputar, lalu pecah jadi konfeti."),
+    LV999("lv999", "LV.999", "Ketuk: angka 999 muncul beruntun lalu berkedip naik seperti skor game. Tahan: sayap energi muncul di jari, geser untuk meninggalkan jejak cahaya."),
     KAMEHAMEHA("kamehameha", "Kamehameha", "Sinar Kamehameha bergaya cel shading dengan nyala api biru berujung halus, pita spiral, dan petir biru yang mengikuti goresanmu.");
 
     /** Buat jejak dengan [cfg]. Ukuran lewat skala densitas; panjang, pudar, warna diterapkan di kelas dasar [Trail]. */
@@ -52,10 +53,11 @@ enum class SpecialTrail(val id: String, val title: String, val desc: String) {
             GOMU -> GomuPythonTrail(density)
             YUGIOH -> YugiohTrail(density)
             MASK -> MaskTrail(density)
+            LV999 -> Lv999Trail(density)
             KAMEHAMEHA -> KamehamehaTrail(density)
         }
         // Yu-Gi-Oh! dan topeng tidak punya pilihan warna: warnanya selalu asli
-        trail.configure(if (this == YUGIOH || this == MASK) cfg.copy(hue = 0) else cfg)
+        trail.configure(if (this == YUGIOH || this == MASK || this == LV999) cfg.copy(hue = 0) else cfg)
         return trail
     }
 
@@ -124,7 +126,10 @@ abstract class Trail(protected val d: Float) {
     fun end() {
         val s = strokes.lastOrNull()
         if (s != null) s.done = true
+        onEnd()
     }
+
+    protected open fun onEnd() {}
 
     fun release(now: Long) { if (strokes.isNotEmpty()) releasedAt = mapT(now) }
 

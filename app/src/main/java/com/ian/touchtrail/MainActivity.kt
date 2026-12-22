@@ -114,6 +114,15 @@ class MainActivity : AppCompatActivity() {
                 val p = n / 55f
                 val x = c.width * (0.15f + 0.7f * p)
                 val y = c.height * ((if (cards[front].panelOpen) 0.12f else 0.32f) + 0.07f * sin(p * 2 * PI).toFloat())
+                if (cards[front].trail == SpecialTrail.LV999) {
+                    // contoh: satu ketukan (999), lalu tahan-geser (sayap)
+                    val m = step % 170
+                    val q = ((m - 90) / 60f).coerceIn(0f, 1f)
+                    val wx = c.width * (0.25f + 0.5f * q)
+                    val wy = c.height * ((if (cards[front].panelOpen) 0.2f else 0.45f) + 0.1f * sin(q * 2 * PI).toFloat())
+                    if (m <= 4) c.demo(if (m == 0) MotionEvent.ACTION_DOWN else if (m == 4) MotionEvent.ACTION_CANCEL else MotionEvent.ACTION_MOVE, c.width * 0.5f, c.height * 0.4f)
+                    else if (m in 75..165) c.demo(if (m == 75) MotionEvent.ACTION_DOWN else if (m == 165) MotionEvent.ACTION_CANCEL else MotionEvent.ACTION_MOVE, wx, wy)
+                } else
                 if (n <= 55) c.demo(when (n) { 0 -> MotionEvent.ACTION_DOWN; 55 -> MotionEvent.ACTION_CANCEL; else -> MotionEvent.ACTION_MOVE }, x, y)
             }
             ui.postDelayed(this, 16)
@@ -640,7 +649,7 @@ class MainActivity : AppCompatActivity() {
             text = L.t("Aura kartu"); isChecked = cfg.aura; setPadding(dp(8), 0, dp(8), 0)
             setOnCheckedChangeListener { _, on -> save(cfg.copy(aura = on)) }
         }, lp())
-        else if (t != SpecialTrail.MASK) slider(L.t("Hue"), 0f, 359f, 1f, cfg.hue.toFloat()) { save(cfg.copy(hue = it.roundToInt())) }
+        else if (t != SpecialTrail.MASK && t != SpecialTrail.LV999) slider(L.t("Hue"), 0f, 359f, 1f, cfg.hue.toFloat()) { save(cfg.copy(hue = it.roundToInt())) }
         slider(L.t("Panjang"), 0.5f, 2f, 0.05f, cfg.length) { save(cfg.copy(length = it)) }
         slider(L.t("Pudar"), 0.5f, 2f, 0.05f, cfg.fade) { save(cfg.copy(fade = it)) }
         val buttons = LinearLayout(this)
