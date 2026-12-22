@@ -5,18 +5,20 @@ use tiny_skia::*;
 
 pub const YUGIOH: usize = 1;
 pub const RASENGAN: usize = 2;
+pub const SPECTRUM: usize = 6;
 const DRAGON: usize = 3;
 const HOLE: usize = 4;
 const CRACK: usize = 5;
 
 /// Nama dan warna aksen.
-pub const LIST: [(&str, [u8; 3]); 6] = [
+pub const LIST: [(&str, [u8; 3]); 7] = [
     ("Aeon Aha", [224, 32, 44]),
     ("Yu-Gi-Oh!", [201, 166, 107]),
     ("Rasengan", [95, 180, 255]),
     ("Naga Giok", [60, 210, 140]),
     ("Lubang Hitam", [170, 100, 255]),
     ("Kaca Retak", [210, 235, 255]),
+    ("Circular Audio Spectrum", [0, 230, 200]),
 ];
 
 type P = (f32, f32);
