@@ -51,10 +51,12 @@ class MaskTrail(d: Float) : Trail(d) {
     override val fadeMs = 300L
 
     private companion object {
-        const val SIDE = 4             // kolom jaring tiap sisi lipatan
-        const val MESH_Y = 8
-        const val BEND = 0.28f         // kemiringan tiap sisi ke belakang
-    }
+    const val SIDE = 4             // kolom jaring tiap sisi lipatan
+    const val MESH_Y = 8
+    const val THICK = 0.18f        // sedikit lebih tebal dari 0.11f
+    const val LAYERS = 10          // dirapatkan agar sisi tidak bolong
+    const val BEND = 0.28f         // kemiringan tiap sisi ke belakang
+}
 
     private class Mask(
         var x: Float, var y: Float, val vx: Float, val vy: Float,
