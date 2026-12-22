@@ -4,13 +4,11 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
-import android.graphics.Camera
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
-import android.graphics.RectF
 import android.graphics.Shader
 import kotlin.math.abs
 import kotlin.math.cos
@@ -44,6 +42,11 @@ object MaskAssets {
  */
 class MaskTrail(d: Float) : Trail(d) {
     override val fadeMs = 300L
+
+    private companion object {
+        const val MESH_X = 10
+        const val MESH_Y = 8
+    }
 
     private class Mask(
         var x: Float, var y: Float, val vx: Float, val vy: Float,
@@ -81,11 +84,9 @@ class MaskTrail(d: Float) : Trail(d) {
     private var gap = 0f
     private var next = Random.nextInt(7)
 
-    private val cam = Camera()
-    private val m3 = Matrix()
+    private val verts = FloatArray((MESH_X + 1) * (MESH_Y + 1) * 2)
     private val mat = Matrix()
     private val tmp = FloatArray(2)
-    private val dst = RectF()
     private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val backPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
         colorFilter = PorterDuffColorFilter(0x66000000, PorterDuff.Mode.SRC_ATOP)   // sisi belakang digelapkan
@@ -198,13 +199,22 @@ class MaskTrail(d: Float) : Trail(d) {
         return phi - 0.55f * sin(phi)
     }
 
-    private fun build3d(m: Mask, th: Float) {
-        cam.save()
-        cam.setLocation(0f, 0f, -(m.h * 3.4f) / 72f)
-        cam.rotateX(8f * sin(1.4f * m.age))
-        cam.rotateY(th * 57.29578f)
-        cam.getMatrix(m3)
-        cam.restore()
+    /**
+     * Titik ([u], [v]) topeng (-1..1) pada permukaan melengkung, diputar [th] pada sumbu tegak, dimiringkan,
+     * lalu diproyeksikan dengan perspektif. Hasil (relatif pusat topeng) ditaruh di [tmp].
+     */
+    private fun project(m: Mask, th: Float, u: Float, v: Float) {
+        val x0 = u * m.w / 2f
+        val y0 = v * m.h / 2f
+        val z0 = m.w * 0.34f * (1f - u * u) + m.h * 0.05f * (1f - v * v)     // tengah menonjol
+        val x = x0 * cos(th) + z0 * sin(th)
+        val z1 = -x0 * sin(th) + z0 * cos(th)
+        val tilt = 0.14f * sin(1.4f * m.age)
+        val y = y0 * cos(tilt) - z1 * sin(tilt)
+        val z = y0 * sin(tilt) + z1 * cos(tilt)
+        val persp = m.h * 3.4f / (m.h * 3.4f - z)
+        tmp[0] = x * persp
+        tmp[1] = y * persp
     }
 
     private fun drawMask(c: Canvas, m: Mask) {
@@ -212,19 +222,21 @@ class MaskTrail(d: Float) : Trail(d) {
         val back = 1.70158f
         val sc = 1f + (back + 1f) * (inT - 1f).pow(3) + back * (inT - 1f).pow(2)
         val a = min(inT * 1.4f, 1f)
+        if (a <= 0.01f) return
         val th = flipOf(m)
-        val cs = cos(th)
-        if (a <= 0.01f || abs(cs) < 0.03f) return
-        build3d(m, th)
+        var k = 0
+        for (j in 0..MESH_Y) for (i in 0..MESH_X) {
+            project(m, th, i * 2f / MESH_X - 1f, j * 2f / MESH_Y - 1f)
+            verts[k++] = tmp[0]
+            verts[k++] = tmp[1]
+        }
         c.save()
         c.translate(m.x, m.y)
         c.rotate(m.rot0 + m.rotV * m.age)
         c.scale(sc, sc)
-        c.concat(m3)
-        dst.set(-m.w / 2f, -m.h / 2f, m.w / 2f, m.h / 2f)
-        val paint = if (cs > 0f) bmpPaint else backPaint
+        val paint = if (cos(th) > 0f) bmpPaint else backPaint
         paint.alpha = (255f * a).toInt()
-        c.drawBitmap(m.bmp, null, dst, paint)
+        c.drawBitmapMesh(m.bmp, MESH_X, MESH_Y, verts, 0, null, 0, paint)
         c.restore()
     }
 
@@ -238,9 +250,8 @@ class MaskTrail(d: Float) : Trail(d) {
         val rows = if (busy) 7 else 9
         val cw = m.w / cols
         val ch = m.h / rows
-        build3d(m, flipOf(m))
-        mat.set(m3)
-        mat.postRotate(m.rot0 + m.rotV * m.age)
+        val th = flipOf(m)
+        mat.setRotate(m.rot0 + m.rotV * m.age)
         mat.postTranslate(m.x, m.y)
 
         val sh = Shatter(cols * rows * 2, m.bmp)
@@ -249,7 +260,7 @@ class MaskTrail(d: Float) : Trail(d) {
         for (j in 0 until rows) for (i in 0 until cols) {
             val left = -m.w / 2f + i * cw
             val top = -m.h / 2f + j * ch
-            tmp[0] = left + cw / 2f; tmp[1] = top + ch / 2f
+            project(m, th, (left + cw / 2f) / m.w * 2f, (top + ch / 2f) / m.h * 2f)
             mat.mapPoints(tmp)
             val mx = tmp[0]
             val my = tmp[1]
@@ -265,7 +276,7 @@ class MaskTrail(d: Float) : Trail(d) {
                 val o = q * 6 + v * 2                                 // v 3..5 masuk ke segitiga berikutnya
                 sh.tex[o] = (lx + m.w / 2f) / m.w * m.bmp.width
                 sh.tex[o + 1] = (ly + m.h / 2f) / m.h * m.bmp.height
-                tmp[0] = lx; tmp[1] = ly
+                project(m, th, lx / m.w * 2f, ly / m.h * 2f)
                 mat.mapPoints(tmp)
                 sh.rel[o] = tmp[0] - mx
                 sh.rel[o + 1] = tmp[1] - my
