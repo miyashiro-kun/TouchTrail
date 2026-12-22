@@ -13,7 +13,7 @@ const N: i32 = LIST.len() as i32;
 const TAU_STEP: f32 = 0.14; // satu klik roda / klik baris
 const TAU_FLING: f32 = 0.32; // lemparan atau roda diputar cepat
 // Kejernihan kaca: makin kecil makin bening
-const FROST: f32 = 0; // porsi versi buram di isi kaca (0 = bening total)
+const FROST: f32 = 0.00; // porsi versi buram di isi kaca (0 = bening total)
 const TINT: f32 = 0.05;  // lapisan gelap tipis supaya teks tetap terbaca
 // Animasi muncul
 const REVEAL_STAGGER: f32 = 0.06; // jeda antar baris, dari tengah ke luar
