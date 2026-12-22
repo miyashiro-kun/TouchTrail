@@ -34,6 +34,14 @@ object MusicLevel {
     private var playing = false
     private var lastCheck = 0L
 
+    // jalur cadangan: LevelHelper dengan hak shell (ADB bawaan)
+    @Volatile private var remote: Process? = null
+    @Volatile private var remoteRun = 0
+    @Volatile private var remoteAt = 0L
+    @Volatile private var remoteError = ""
+    private var remoteStarting = false
+    private var remoteTried = 0L
+
     var enabled = false
         set(v) { field = v; if (!v) release() }
 
@@ -49,7 +57,12 @@ object MusicLevel {
         if (!enabled) return null
         val now = SystemClock.uptimeMillis()
         lastUse = now
-        val v = vis ?: open(now) ?: return simple(band, now)
+        val v = vis ?: (if (remoteFresh(now)) null else open(now))
+        if (v == null) {
+            startRemote(now)
+            if (!remoteFresh(now)) return simple(band, now)
+            return if (now - lastSound < 1500L) levels[band % BANDS] else null
+        }
         if (now - lastPoll >= 30L) {
             lastPoll = now
             try { if (v.getFft(buf) == Visualizer.SUCCESS) read(now) } catch (_: Throwable) { release(); failedAt = now }
@@ -71,10 +84,74 @@ object MusicLevel {
         if (!enabled) return L.t("Mati")
         level(0)
         return when {
-            vis == null -> "${L.t("Irama tidak terbaca, memakai mode sederhana")} ($error)"
+            vis == null && !remoteFresh(SystemClock.uptimeMillis()) -> "${L.t("Irama tidak terbaca, memakai mode sederhana")} ($error) $remoteError"
             SystemClock.uptimeMillis() - lastSound < 1500L -> L.t("Musik terbaca")
             else -> L.t("Belum ada sinyal musik. Putar musik untuk mengetes.")
         }
+    }
+
+    private fun remoteFresh(now: Long) = remoteAt != 0L && now - remoteAt < 1000L
+
+    private fun startRemote(now: Long) {
+        if (remoteStarting || remote != null || (remoteTried != 0L && now - remoteTried < 10_000L)) return
+        val apk = app?.applicationInfo?.sourceDir ?: return
+        remoteStarting = true
+        watchIdle()
+        remoteTried = now
+        val run = ++remoteRun
+        Thread {
+            var p: Process? = null
+            try {
+                p = Privileged.start("CLASSPATH='$apk' app_process /system/bin ${LevelHelper::class.java.name} 2>&1")
+                if (p == null) remoteError = Privileged.lastError
+                if (p != null && run == remoteRun) {
+                    remote = p
+                    val reader = p.inputStream.bufferedReader()
+                    while (run == remoteRun) {
+                        val line = reader.readLine() ?: break
+                        if (line.startsWith("L ")) onRemote(run, line) else remoteError = line
+                    }
+                }
+            } catch (t: Throwable) {
+                remoteError = t.message ?: t.javaClass.simpleName
+            } finally {
+                try { p?.destroy() } catch (_: Throwable) { }
+                main.post { if (run == remoteRun) { remote = null; remoteStarting = false } }
+            }
+        }.start()
+    }
+
+    private fun onRemote(run: Int, line: String) {
+        val x = line.split(' ').drop(1).mapNotNull { it.toIntOrNull() }
+        if (x.size != BANDS) return
+        main.post {
+            if (run != remoteRun) return@post
+            val now = SystemClock.uptimeMillis()
+            remoteAt = now
+            for (b in 0 until BANDS) smooth(b, x[b] / 100f, now)
+        }
+    }
+
+    private fun stopRemote() {
+        remoteRun++
+        val p = remote
+        remote = null
+        remoteStarting = false
+        remoteAt = 0L
+        remoteTried = 0L
+        // menutup aliran ADB adalah I/O jaringan, jangan di thread utama
+        if (p != null) Thread { try { p.destroy() } catch (_: Throwable) { } }.start()
+    }
+
+    private fun smooth(b: Int, x: Float, now: Long) {
+        // naik cepat, turun pelan
+        levels[b] = if (x > levels[b]) x else levels[b] * 0.8f + x * 0.2f
+        if (x > 0.15f) lastSound = now
+    }
+
+    private fun watchIdle() {
+        main.removeCallbacks(idle)
+        main.postDelayed(idle, 3000L)
     }
 
     private fun read(now: Long) {
@@ -86,9 +163,7 @@ object MusicLevel {
                 sum += hypot(buf[2 * k].toFloat(), buf[2 * k + 1].toFloat()); n++; k++
             }
             val x = if (n == 0) 0f else (ln(1f + sum / n) / ln(65f)).coerceIn(0f, 1f)
-            // naik cepat, turun pelan
-            levels[b] = if (x > levels[b]) x else levels[b] * 0.8f + x * 0.2f
-            if (x > 0.15f) lastSound = now
+            smooth(b, x, now)
         }
     }
 
@@ -121,6 +196,7 @@ object MusicLevel {
 
     private fun release() {
         main.removeCallbacks(idle)
+        stopRemote()
         try { vis?.release() } catch (_: Throwable) { }
         vis = null
         levels.fill(0f)
