@@ -16,7 +16,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Kamehameha bergaya cel shading: ledakan bergerigi kecil di pangkal dan besar di ujung jari, dihubungkan sinar
+ * Kamehameha bergaya cel shading: nyala api berujung bulat halus, kecil di pangkal dan besar di ujung jari, dihubungkan sinar
  * mengikuti goresan, dililit dua pita spiral, dengan petir kecil dan butiran cahaya. Saat jari diangkat, pangkal melesat
  * menyusul ujung sambil memudar. Sinar hanya memuat goresan [WINDOW_MS] terakhir, jadi jari yang diam
  * menyisakan satu bola yang "mengisi tenaga".
@@ -31,6 +31,7 @@ class KamehamehaTrail(d: Float) : Trail(d) {
         const val BLUE = 0xFF2A7BFF.toInt()
         const val CYAN = 0xFF66E0FF.toInt()
         const val CORE = 0xFFFFFFFF.toInt()
+        const val NOSE = 1.05f         // tonjolan ujung depan
         val BURST = intArrayOf(DEEP, BLUE, CYAN, CORE)
         val SCALE = floatArrayOf(1f, 0.8f, 0.62f, 0.45f)
     }
@@ -78,11 +79,11 @@ class KamehamehaTrail(d: Float) : Trail(d) {
                 ribbon(c, from, time, 0f, BLUE, a)
                 sparks(c, from, time, a)
                 val j = min(from + 4, count - 1)
-                burst(c, tx, ty, atan2(ty - py[j], tx - px[j]), 17f * d, time, 7f, a)     // pangkal: kecil
+                burst(c, tx, ty, atan2(ty - py[j], tx - px[j]), 22f * d, time, 7f, a)     // pangkal: kecil
             }
             val i = max(from, count - 6)
             val ang = if (hypot(hx - px[i], hy - py[i]) > d) atan2(hy - py[i], hx - px[i]) else -1.5707964f
-            burst(c, hx, hy, ang, 31f * d, time, 1f, a)                                   // ujung: besar
+            burst(c, hx, hy, ang, 36f * d, time, 1f, a)                                   // ujung: besar
         }
     }
 
@@ -210,11 +211,9 @@ class KamehamehaTrail(d: Float) : Trail(d) {
     }
 
     /**
-     * Ledakan energi bergerigi radius [r] di ([x], [y]). Sisi luarnya (bulat) menghadap [ang], duri-durinya
-     * menyapu ke belakang. Empat lapis warna datar.
+     * Nyala energi radius [r] di ([x], [y]), sisi luarnya menghadap [ang].
      */
     private fun burst(c: Canvas, x: Float, y: Float, ang: Float, r: Float, time: Float, seed: Float, a: Float) {
-        val frame = floor(time * 14f)
         c.save()
         c.translate(x, y)
         c.rotate(ang * 57.29578f)          // sumbu +x = sisi luar
@@ -225,12 +224,13 @@ class KamehamehaTrail(d: Float) : Trail(d) {
         c.drawCircle(0f, 0f, 1f, halo)
         c.restore()
 
+        // empat lapis warna datar: depan bulat halus, lidah api menjilat ke belakang
+        val pulse = 1f + 0.035f * sin(time * 22f + seed)
         for (l in BURST.indices) {
-            val k = r * SCALE[l]
-            val front = r * (1.1f - 0.08f * l)
+            val k = r * SCALE[l] * pulse
             c.save()
-            c.translate(front - k, 0f)     // semua lapis menempel di sisi depan
-            spikes(k, seed + l * 13f + frame * 2.9f)
+            c.translate((r * pulse - k) * NOSE, 0f)      // semua lapis menempel di sisi depan
+            flames(k, seed + l * 13f, time)
             fill.color = withAlpha(BURST[l], a)
             c.drawPath(path, fill)
             c.restore()
@@ -238,26 +238,50 @@ class KamehamehaTrail(d: Float) : Trail(d) {
         c.restore()
     }
 
-    private fun spikes(r: Float, seed: Float) {
-        val n = 7
+    /**
+     * Siluet api: setengah lingkaran mulus di depan (+x), lidah api melengkung ke belakang. Sisi atas dan bawah
+     * memakai angka acak berbeda sehingga tidak simetris, dan tiap lidah bergoyang sendiri-sendiri.
+     */
+    private fun flames(r: Float, seed: Float, time: Float) {
+        val n = 4
+        val half = r * 0.92f
+        fun vx(i: Int) = -r * 1.1f * i / n
+        fun vy(i: Int) = half * (1f - 0.55f * (i.toFloat() / n) * (i.toFloat() / n))
         path.reset()
-        path.moveTo(r, 0f)
+        path.moveTo(0f, -half)
         for (side in intArrayOf(-1, 1)) {
-            // sisi atas dari depan ke belakang, lalu sisi bawah dari belakang ke depan
             for (q in 0 until n) {
-                val i = if (side < 0) q else n - 1 - q
-                val u = i / (n - 1f)
-                val vx = r * (0.75f - 1.7f * u)
-                val vy = side * r * 0.95f * sqrt(min(1f, 0.25f + u * 1.8f)) * (1f - 0.55f * u * u)
-                val h = hash(seed + i * 5.3f + side)
-                val tx = vx - r * (0.55f + 0.95f * h)
-                val ty = vy + side * r * (0.2f + 0.6f * h) * (1f - 0.5f * u)
-                if (side < 0) { path.lineTo(vx, vy); path.lineTo(tx, ty) }
-                else { path.lineTo(tx, ty); path.lineTo(vx, vy) }
+                val i = if (side < 0) q else n - 1 - q       // atas: depan ke belakang; bawah: sebaliknya
+                val h = hash(seed + i * 5.3f + side * 2.7f)
+                val phase = h * 6.2831855f
+                val len = r * (0.45f + 1.3f * h) * (1f + 0.22f * sin(time * 11f + phase))
+                val alpha = 0.06f + 0.26f * hash(seed * 1.9f + i * 3.1f + side)
+                val wave = sin(time * 9f + phase * 2f) * 0.1f * r
+                val x0 = vx(i); val y0 = side * vy(i)         // lembah depan
+                val x1 = vx(i + 1); val y1 = side * vy(i + 1) // lembah belakang
+                val tx = (x0 + x1) / 2f - len * cos(alpha)
+                val ty = (y0 + y1) / 2f + side * (len * sin(alpha) + wave)
+                val ax = x0 - 0.1f * len; val ay = y0 + side * 0.24f * len     // perut luar lidah
+                val bx = tx + 0.45f * len; val by = ty + side * 0.04f * len
+                val cx = tx + 0.4f * len; val cy = ty - side * 0.14f * len     // lekuk dalam
+                val ex = x1 - 0.05f * len; val ey = y1 + side * 0.09f * len
+                if (side < 0) {
+                    path.cubicTo(ax, ay, bx, by, tx, ty)
+                    path.cubicTo(cx, cy, ex, ey, x1, y1)
+                } else {
+                    path.cubicTo(ex, ey, cx, cy, tx, ty)
+                    path.cubicTo(bx, by, ax, ay, x0, y0)
+                }
             }
-            if (side < 0) path.lineTo(-r * 1.25f, 0f)
+            if (side < 0) {
+                // lidah ekor di tengah, meliuk
+                val tail = r * (1.9f + 0.6f * hash(seed))
+                val sway = sin(time * 8f + seed) * 0.28f * r
+                path.cubicTo(-r * 1.6f, -r * 0.5f, -tail * 0.8f, sway - r * 0.1f, -tail, sway)
+                path.cubicTo(-tail * 0.75f, sway + r * 0.25f, -r * 1.5f, r * 0.2f, vx(n), vy(n))
+            }
         }
-        path.quadTo(r, r * 0.6f, r, 0f)
+        path.arcTo(-r * NOSE, -half, r * NOSE, half, 90f, -180f, false)
         path.close()
     }
 }

@@ -24,6 +24,13 @@ object MaskAssets {
         R.drawable.mask_0, R.drawable.mask_1, R.drawable.mask_2, R.drawable.mask_3,
         R.drawable.mask_4, R.drawable.mask_5, R.drawable.mask_6
     )
+    /** Garis lipat tiap topeng (u, v tekukan atas lalu u, v ujung lancip bawah), koordinat -1..1. */
+    val CREASES = arrayOf(
+        floatArrayOf(-0.101f, -0.327f, 0.517f, 0.982f), floatArrayOf(-0.018f, -0.52f, -0.006f, 0.991f),
+        floatArrayOf(0.067f, -0.327f, -0.528f, 0.982f), floatArrayOf(-0.041f, -0.358f, 0.799f, 0.982f),
+        floatArrayOf(0.018f, -0.355f, -0.817f, 0.991f), floatArrayOf(-0.026f, -0.315f, 0.825f, 0.982f),
+        floatArrayOf(0f, -0.315f, -0.838f, 0.982f)
+    )
     private var app: Context? = null
     private var cache: List<Bitmap>? = null
 
@@ -44,15 +51,19 @@ class MaskTrail(d: Float) : Trail(d) {
     override val fadeMs = 300L
 
     private companion object {
-        const val MESH_X = 10
+        const val SIDE = 4             // kolom jaring tiap sisi lipatan
         const val MESH_Y = 8
+        const val BEND = 0.28f         // kemiringan tiap sisi ke belakang
     }
 
     private class Mask(
         var x: Float, var y: Float, val vx: Float, val vy: Float,
         val bmp: Bitmap, val w: Float, val h: Float,
-        val rot0: Float, val rotV: Float, val flipDir: Float, val life: Float
-    ) { var age = 0f }
+        val rot0: Float, val rotV: Float, val flipDir: Float, val life: Float, val crease: FloatArray
+    ) {
+        var age = 0f
+        val shader = BitmapShader(bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+    }
 
     private class Confetti(
         var x: Float, var y: Float, var vx: Float, var vy: Float,
@@ -84,7 +95,10 @@ class MaskTrail(d: Float) : Trail(d) {
     private var gap = 0f
     private var next = Random.nextInt(7)
 
-    private val verts = FloatArray((MESH_X + 1) * (MESH_Y + 1) * 2)
+    private val verts = FloatArray((2 * SIDE + 1) * (MESH_Y + 1) * 2)
+    private val uvs = FloatArray(verts.size)
+    private val tri = FloatArray(MESH_Y * 12)
+    private val triUv = FloatArray(MESH_Y * 12)
     private val mat = Matrix()
     private val tmp = FloatArray(2)
     private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -110,13 +124,15 @@ class MaskTrail(d: Float) : Trail(d) {
     private fun spawn(x: Float, y: Float) {
         val all = MaskAssets.masks
         if (all.isEmpty() || masks.size >= 9) return
-        val bmp = all[next++ % all.size]
+        val index = next++ % all.size
+        val bmp = all[index]
         val h = (46f + rnd() * 12f) * d
         val w = h * bmp.width / bmp.height
         val ang = rnd() * 6.2831855f
         val sp = (4f + rnd() * 8f) * d
         masks.add(Mask(x, y, cos(ang) * sp, sin(ang) * sp, bmp, w, h,
-            (rnd() * 2f - 1f) * 20f, sgn() * (6f + rnd() * 16f), sgn(), 2.8f + rnd() * 0.3f))
+            (rnd() * 2f - 1f) * 20f, sgn() * (6f + rnd() * 16f), sgn(), 2.8f + rnd() * 0.3f,
+            MaskAssets.CREASES[index % MaskAssets.CREASES.size]))
         pop(x, y, w)
     }
 
@@ -199,14 +215,20 @@ class MaskTrail(d: Float) : Trail(d) {
         return phi - 0.55f * sin(phi)
     }
 
+    /** Posisi u garis lipat pada ketinggian [v] (diperpanjang lurus di atas tekukan). */
+    private fun creaseU(m: Mask, v: Float): Float {
+        val k = m.crease
+        return (k[0] + (k[2] - k[0]) * (v - k[1]) / (k[3] - k[1])).coerceIn(-0.9f, 0.9f)
+    }
+
     /**
-     * Titik ([u], [v]) topeng (-1..1) pada permukaan melengkung, diputar [th] pada sumbu tegak, dimiringkan,
-     * lalu diproyeksikan dengan perspektif. Hasil (relatif pusat topeng) ditaruh di [tmp].
+     * Titik ([u], [v]) topeng (-1..1) pada bentuk terlipat: garis lipat paling depan, sisi kiri dan kanan menekuk
+     * ke belakang. Diputar [th], dimiringkan, lalu diproyeksikan. Hasil (relatif pusat topeng) ditaruh di [tmp].
      */
     private fun project(m: Mask, th: Float, u: Float, v: Float) {
         val x0 = u * m.w / 2f
         val y0 = v * m.h / 2f
-        val z0 = m.w * 0.34f * (1f - u * u) + m.h * 0.05f * (1f - v * v)     // tengah menonjol
+        val z0 = m.w * 0.06f - abs(u - creaseU(m, v)) * m.w / 2f * BEND
         val x = x0 * cos(th) + z0 * sin(th)
         val z1 = -x0 * sin(th) + z0 * cos(th)
         val tilt = 0.14f * sin(1.4f * m.age)
@@ -224,11 +246,18 @@ class MaskTrail(d: Float) : Trail(d) {
         val a = min(inT * 1.4f, 1f)
         if (a <= 0.01f) return
         val th = flipOf(m)
+        // jaring dengan satu kolom titik tepat di garis lipat, supaya tekukannya tajam
         var k = 0
-        for (j in 0..MESH_Y) for (i in 0..MESH_X) {
-            project(m, th, i * 2f / MESH_X - 1f, j * 2f / MESH_Y - 1f)
-            verts[k++] = tmp[0]
-            verts[k++] = tmp[1]
+        for (j in 0..MESH_Y) {
+            val v = j * 2f / MESH_Y - 1f
+            val cu = creaseU(m, v)
+            for (i in 0..2 * SIDE) {
+                val u = if (i <= SIDE) -1f + (cu + 1f) * i / SIDE else cu + (1f - cu) * (i - SIDE) / SIDE
+                project(m, th, u, v)
+                verts[k] = tmp[0]; verts[k + 1] = tmp[1]
+                uvs[k] = (u + 1f) / 2f * m.bmp.width; uvs[k + 1] = (v + 1f) / 2f * m.bmp.height
+                k += 2
+            }
         }
         c.save()
         c.translate(m.x, m.y)
@@ -236,7 +265,23 @@ class MaskTrail(d: Float) : Trail(d) {
         c.scale(sc, sc)
         val paint = if (cos(th) > 0f) bmpPaint else backPaint
         paint.alpha = (255f * a).toInt()
-        c.drawBitmapMesh(m.bmp, MESH_X, MESH_Y, verts, 0, null, 0, paint)
+        paint.shader = m.shader
+        // separuh yang lebih jauh digambar dulu supaya tidak menimpa yang dekat
+        val farFirst = sin(th) < 0f
+        for (n in 0 until 2 * SIDE) {
+            val i = if (farFirst) 2 * SIDE - 1 - n else n
+            var q = 0
+            for (j in 0 until MESH_Y) {
+                val p0 = j * (2 * SIDE + 1) + i
+                val p2 = p0 + 2 * SIDE + 1
+                for (p in intArrayOf(p0, p0 + 1, p2 + 1, p0, p2 + 1, p2)) {
+                    tri[q] = verts[p * 2]; tri[q + 1] = verts[p * 2 + 1]
+                    triUv[q] = uvs[p * 2]; triUv[q + 1] = uvs[p * 2 + 1]
+                    q += 2
+                }
+            }
+            c.drawVertices(Canvas.VertexMode.TRIANGLES, q, tri, 0, triUv, 0, null, 0, null, 0, 0, paint)
+        }
         c.restore()
     }
 
