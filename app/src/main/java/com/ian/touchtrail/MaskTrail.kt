@@ -40,7 +40,7 @@ object MaskAssets {
 
 /**
  * Topeng keluar satu per satu (bergiliran) di sepanjang goresan, melayang sambil flip 3D dan berputar, lalu pecah
- * seperti kaca. Tiap topeng muncul disertai sedikit konfeti merah putih. Tanpa aura.
+ * jadi konfeti. Tiap topeng muncul disertai sedikit konfeti merah putih. Tanpa aura.
  */
 class MaskTrail(d: Float) : Trail(d) {
     override val fadeMs = 300L
@@ -62,6 +62,7 @@ class MaskTrail(d: Float) : Trail(d) {
         val vx = FloatArray(n); val vy = FloatArray(n)
         val ang = FloatArray(n); val om = FloatArray(n)
         val life = FloatArray(n)
+        val flip = FloatArray(n)
         val rel = FloatArray(n * 6); val tex = FloatArray(n * 6); val out = FloatArray(n * 6)
         var age = 0f
         var maxLife = 0f
@@ -119,8 +120,8 @@ class MaskTrail(d: Float) : Trail(d) {
     }
 
     /** Sedikit konfeti merah putih yang menyembur dari topeng, lalu jatuh berputar. */
-    private fun pop(x: Float, y: Float, width: Float) {
-        for (i in 0 until 18) {
+    private fun pop(x: Float, y: Float, width: Float, n: Int = 18) {
+        for (i in 0 until n) {
             if (confetti.size >= 180) return
             val a = rnd() * 6.2831855f
             val v = (70f + rnd() * 130f) * d
@@ -227,68 +228,64 @@ class MaskTrail(d: Float) : Trail(d) {
         c.restore()
     }
 
-    /** Potong topeng jadi kisi segitiga; bagian transparan bitmap tetap tidak terlihat. */
+    /**
+     * Topeng pecah jadi potongan konfeti persegi bermotif topeng: menyembur, lalu jatuh sambil berputar dan
+     * berbalik. Tiap potongan = dua segitiga (6 titik berurutan di [Shatter]) yang bergerak bersama.
+     */
     private fun shatter(m: Mask) {
-        val cols = if (shatters.size >= 4) 6 else 8
-        val rows = if (shatters.size >= 4) 6 else 10
-        val gx = FloatArray((cols + 1) * (rows + 1))
-        val gy = FloatArray((cols + 1) * (rows + 1))
+        val busy = shatters.size >= 4
+        val cols = if (busy) 5 else 7
+        val rows = if (busy) 7 else 9
         val cw = m.w / cols
         val ch = m.h / rows
-        for (j in 0..rows) for (i in 0..cols) {
-            var x = -m.w / 2f + i * cw
-            var y = -m.h / 2f + j * ch
-            if (i in 1 until cols) x += (rnd() - 0.5f) * cw * 0.75f
-            if (j in 1 until rows) y += (rnd() - 0.5f) * ch * 0.75f
-            gx[j * (cols + 1) + i] = x
-            gy[j * (cols + 1) + i] = y
-        }
         build3d(m, flipOf(m))
         mat.set(m3)
         mat.postRotate(m.rot0 + m.rotV * m.age)
         mat.postTranslate(m.x, m.y)
 
         val sh = Shatter(cols * rows * 2, m.bmp)
-        val px = FloatArray(3)
-        val py = FloatArray(3)
+        val corner = intArrayOf(0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1)   // dua segitiga satu kotak
         var q = 0
         for (j in 0 until rows) for (i in 0 until cols) {
-            val a = j * (cols + 1) + i
-            val b = a + 1
-            val c2 = a + cols + 1
-            val d2 = c2 + 1
-            for (ids in arrayOf(intArrayOf(a, b, d2), intArrayOf(a, d2, c2))) {
-                var mx = 0f
-                var my = 0f
-                for (v in 0..2) {
-                    val lx = gx[ids[v]]
-                    val ly = gy[ids[v]]
-                    sh.tex[q * 6 + v * 2] = (lx + m.w / 2f) / m.w * m.bmp.width
-                    sh.tex[q * 6 + v * 2 + 1] = (ly + m.h / 2f) / m.h * m.bmp.height
-                    tmp[0] = lx; tmp[1] = ly
-                    mat.mapPoints(tmp)
-                    px[v] = tmp[0]; py[v] = tmp[1]
-                    mx += tmp[0] / 3f; my += tmp[1] / 3f
-                }
-                for (v in 0..2) { sh.rel[q * 6 + v * 2] = px[v] - mx; sh.rel[q * 6 + v * 2 + 1] = py[v] - my }
-                sh.cx[q] = mx; sh.cy[q] = my
-                val dx = mx - m.x
-                val dy = my - m.y
-                val dist = hypot(dx, dy).coerceAtLeast(0.001f)
-                val sp = (50f + rnd() * 200f) * d
-                sh.vx[q] = dx / dist * sp
-                sh.vy[q] = dy / dist * sp
-                sh.om[q] = (rnd() * 2f - 1f) * 10f
-                sh.life[q] = 0.7f + rnd() * 0.7f
-                if (sh.life[q] > sh.maxLife) sh.maxLife = sh.life[q]
-                q++
+            val left = -m.w / 2f + i * cw
+            val top = -m.h / 2f + j * ch
+            tmp[0] = left + cw / 2f; tmp[1] = top + ch / 2f
+            mat.mapPoints(tmp)
+            val mx = tmp[0]
+            val my = tmp[1]
+            val dist = hypot(mx - m.x, my - m.y).coerceAtLeast(0.001f)
+            val sp = (60f + rnd() * 190f) * d
+            val vx = (mx - m.x) / dist * sp + (rnd() - 0.5f) * 60f * d
+            val vy = (my - m.y) / dist * sp - (40f + rnd() * 90f) * d
+            val om = (rnd() * 2f - 1f) * 7f
+            val life = 1f + rnd() * 0.8f
+            for (v in 0 until 6) {
+                val lx = left + corner[v * 2] * cw
+                val ly = top + corner[v * 2 + 1] * ch
+                val o = q * 6 + v * 2                                 // v 3..5 masuk ke segitiga berikutnya
+                sh.tex[o] = (lx + m.w / 2f) / m.w * m.bmp.width
+                sh.tex[o + 1] = (ly + m.h / 2f) / m.h * m.bmp.height
+                tmp[0] = lx; tmp[1] = ly
+                mat.mapPoints(tmp)
+                sh.rel[o] = tmp[0] - mx
+                sh.rel[o + 1] = tmp[1] - my
             }
+            for (t in q..q + 1) {
+                sh.cx[t] = mx; sh.cy[t] = my
+                sh.vx[t] = vx; sh.vy[t] = vy
+                sh.om[t] = om; sh.life[t] = life
+            }
+            sh.flip[q] = 6f + rnd() * 9f
+            sh.flip[q + 1] = sh.flip[q]
+            if (life > sh.maxLife) sh.maxLife = life
+            q += 2
         }
         shatters.add(sh)
+        pop(m.x, m.y, m.w, 10)          // sedikit konfeti merah putih ikut menyembur
     }
 
     private fun drawShatter(c: Canvas, sh: Shatter, ds: Float) {
-        val drag = (1f - 1.2f * ds).coerceAtLeast(0f)
+        val drag = (1f - 3f * ds).coerceAtLeast(0f)
         for (q in 0 until sh.n) {
             val o = q * 6
             if (sh.age >= sh.life[q]) {
@@ -296,15 +293,17 @@ class MaskTrail(d: Float) : Trail(d) {
                 continue
             }
             sh.vx[q] *= drag
-            sh.vy[q] *= drag
+            sh.vy[q] = sh.vy[q] * drag + 260f * d * ds
             sh.cx[q] += sh.vx[q] * ds
             sh.cy[q] += sh.vy[q] * ds
             sh.ang[q] += sh.om[q] * ds
-            val s = (1f - sh.age / sh.life[q]).pow(0.6f)
+            // penuh dulu, baru mengecil di 35% umur terakhir
+            val s = ((1f - sh.age / sh.life[q]) / 0.35f).coerceIn(0f, 1f)
+            val flip = cos(sh.age * sh.flip[q])                    // berbalik seperti kertas
             val ca = cos(sh.ang[q]) * s
             val sa = sin(sh.ang[q]) * s
             for (v in 0..2) {
-                val rx = sh.rel[o + v * 2]
+                val rx = sh.rel[o + v * 2] * flip
                 val ry = sh.rel[o + v * 2 + 1]
                 sh.out[o + v * 2] = sh.cx[q] + rx * ca - ry * sa
                 sh.out[o + v * 2 + 1] = sh.cy[q] + rx * sa + ry * ca

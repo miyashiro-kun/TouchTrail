@@ -5,7 +5,9 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.Shader
+import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
@@ -14,8 +16,8 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Kamehameha: bola energi di pangkal dan di ujung jari, dihubungkan sinar mengikuti goresan, dililit dua petir.
- * Serabut tiap bola berawal dari sisi luarnya lalu menyapu ke arah sinar. Saat jari diangkat, pangkal melesat
+ * Kamehameha bergaya cel shading: ledakan bergerigi kecil di pangkal dan besar di ujung jari, dihubungkan sinar
+ * mengikuti goresan, dililit dua pita spiral, dengan petir kecil dan butiran cahaya. Saat jari diangkat, pangkal melesat
  * menyusul ujung sambil memudar. Sinar hanya memuat goresan [WINDOW_MS] terakhir, jadi jari yang diam
  * menyisakan satu bola yang "mengisi tenaga".
  */
@@ -24,8 +26,13 @@ class KamehamehaTrail(d: Float) : Trail(d) {
 
     private companion object {
         const val WINDOW_MS = 900L
-        const val BLUE = 0xFFA8D4F5.toInt()
-        const val CORE = 0xFFE4ECF5.toInt()
+        // palet cel shading: empat nada datar, dari luar ke inti
+        const val DEEP = 0xFF1A4BDB.toInt()
+        const val BLUE = 0xFF2A7BFF.toInt()
+        const val CYAN = 0xFF66E0FF.toInt()
+        const val CORE = 0xFFFFFFFF.toInt()
+        val BURST = intArrayOf(DEEP, BLUE, CYAN, CORE)
+        val SCALE = floatArrayOf(1f, 0.8f, 0.62f, 0.45f)
     }
 
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -34,15 +41,12 @@ class KamehamehaTrail(d: Float) : Trail(d) {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
 
-    /** Gradasi radius 1, digambar dengan skala kanvas. */
+    /** Pendar luar (radius 1, digambar dengan skala kanvas). */
     private val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        shader = RadialGradient(0f, 0f, 1f, intArrayOf(0x90A8D4F5.toInt(), 0x40A8D4F5, 0x00A8D4F5),
-            floatArrayOf(0.35f, 0.65f, 1f), Shader.TileMode.CLAMP)
+        shader = RadialGradient(0f, 0f, 1f, intArrayOf(0x802A7BFF.toInt(), 0x302A7BFF, 0x002A7BFF),
+            floatArrayOf(0.3f, 0.65f, 1f), Shader.TileMode.CLAMP)
     }
-    private val ball = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        shader = RadialGradient(0f, 0f, 1f, intArrayOf(CORE, CORE, BLUE),
-            floatArrayOf(0f, 0.68f, 1f), Shader.TileMode.CLAMP)
-    }
+    private val edge = FloatArray(1600)
 
     // titik sinar berjarak sama (dipakai ulang tiap frame)
     private val cap = 400
@@ -68,15 +72,17 @@ class KamehamehaTrail(d: Float) : Trail(d) {
             val tx = px[from]; val ty = py[from]
             val long = n > 1 && (count - 1 - from) * 6f * d > 40f * d
             if (long) {
-                beam(c, from, a)
-                lightning(c, from, time, 0f, a)
-                lightning(c, from, time, 3.14159f, a)
+                // pita belakang dulu, lalu sinar, lalu pita depan, supaya terlihat melilit
+                ribbon(c, from, time, 3.14159f, DEEP, a)
+                beam(c, from, time, a)
+                ribbon(c, from, time, 0f, BLUE, a)
+                sparks(c, from, time, a)
                 val j = min(from + 4, count - 1)
-                orb(c, tx, ty, atan2(ty - py[j], tx - px[j]), 24f * d, 0.45f, time, 7f, a)
+                burst(c, tx, ty, atan2(ty - py[j], tx - px[j]), 17f * d, time, 7f, a)     // pangkal: kecil
             }
             val i = max(from, count - 6)
             val ang = if (hypot(hx - px[i], hy - py[i]) > d) atan2(hy - py[i], hx - px[i]) else -1.5707964f
-            orb(c, hx, hy, ang, 22f * d, 1f, time, 1f, a)
+            burst(c, hx, hy, ang, 31f * d, time, 1f, a)                                   // ujung: besar
         }
     }
 
@@ -116,99 +122,142 @@ class KamehamehaTrail(d: Float) : Trail(d) {
         }
     }
 
-    private fun beam(c: Canvas, from: Int, a: Float) {
-        path.reset()
-        path.moveTo(px[from], py[from])
-        for (i in from + 1 until count) path.lineTo(px[i], py[i])
-        stroke(c, 30f, BLUE, 0.10f * a)
-        stroke(c, 18f, BLUE, 0.22f * a)
-        stroke(c, 11f, BLUE, a)
-        stroke(c, 7f, CORE, a)
-        stroke(c, 1.2f, BLUE, 0.8f * a)          // serat tipis di tengah
-    }
-
-    private fun stroke(c: Canvas, w: Float, color: Int, a: Float) {
-        line.strokeWidth = w * d
-        line.color = withAlpha(color, a)
-        c.drawPath(path, line)
-    }
-
-    /** Pita petir bergerigi yang melilit sinar. */
-    private fun lightning(c: Canvas, from: Int, time: Float, phase: Float, a: Float) {
-        val frame = floor(time * 14f)
-        var lx = px[from]; var ly = py[from]
-        for (i in from + 1 until count) {
+    /**
+     * Pita terisi sepanjang sinar. Tiap titik diberi geseran tengah [off] dan setengah lebar [half] (px);
+     * argumennya indeks titik.
+     */
+    private inline fun band(c: Canvas, from: Int, color: Int, a: Float, off: (Int) -> Float, half: (Int) -> Float) {
+        var m = 0
+        for (i in from until count) {
             val j = max(i - 1, 0)
             val k = min(i + 1, count - 1)
             val dx = px[k] - px[j]; val dy = py[k] - py[j]
             val len = hypot(dx, dy).coerceAtLeast(0.001f)
-            // meruncing di dekat kedua bola
-            val env = (min(i - from, count - 1 - i) / 6f).coerceIn(0f, 1f)
-            val jag = (hash(i * 3.1f + frame * 7.7f + phase) - 0.5f) * 9f
-            val off = (sin(i * 0.33f - time * 11f + phase) * 14f + jag) * env * d
-            val x = px[i] - dy / len * off
-            val y = py[i] + dx / len * off
-            val w = (0.6f + 3.4f * hash(i * 0.71f + frame + phase)) * env + 0.4f
-            line.strokeWidth = w * d
-            line.color = withAlpha(BLUE, 0.95f * a)
-            c.drawLine(lx, ly, x, y, line)
-            lx = x; ly = y
+            val nx = -dy / len; val ny = dx / len
+            val o = off(i); val h = half(i)
+            edge[m * 4] = px[i] + nx * (o + h); edge[m * 4 + 1] = py[i] + ny * (o + h)
+            edge[m * 4 + 2] = px[i] + nx * (o - h); edge[m * 4 + 3] = py[i] + ny * (o - h)
+            m++
+        }
+        path.reset()
+        path.moveTo(edge[0], edge[1])
+        for (q in 1 until m) path.lineTo(edge[q * 4], edge[q * 4 + 1])
+        for (q in m - 1 downTo 0) path.lineTo(edge[q * 4 + 2], edge[q * 4 + 3])
+        path.close()
+        fill.color = withAlpha(color, a)
+        c.drawPath(path, fill)
+    }
+
+    private fun beam(c: Canvas, from: Int, time: Float, a: Float) {
+        val frame = floor(time * 14f)
+        path.reset()
+        path.moveTo(px[from], py[from])
+        for (i in from + 1 until count) path.lineTo(px[i], py[i])
+        line.strokeWidth = 36f * d; line.color = withAlpha(BLUE, 0.22f * a)
+        c.drawPath(path, line)
+        // tepi tiap lapisan bergerigi dan berubah per frame
+        val widths = floatArrayOf(12f, 9.5f, 6.5f)
+        val colors = intArrayOf(BLUE, CYAN, CORE)
+        for (l in 0..2) band(c, from, colors[l], a, { 0f },
+            { i -> (widths[l] + (hash(i * 1.7f + frame * 5.3f + l) - 0.5f) * 5f) * d })
+        // lidah biru yang mengalir di dalam sinar
+        line.strokeWidth = 2f * d; line.color = withAlpha(CYAN, a)
+        for (i in from until count - 4) {
+            val flow = i - (time * 40f).toInt()
+            if (Math.floorMod(flow, 9) != 0) continue
+            val v = (hash(flow * 0.37f) - 0.5f) * 9f * d
+            c.drawLine(px[i], py[i] + v, px[i + 3], py[i + 3] + v * 0.4f, line)
+        }
+    }
+
+    /** Pita spiral lebar; lebarnya mengecil saat "berputar ke samping". */
+    private fun ribbon(c: Canvas, from: Int, time: Float, phase: Float, color: Int, a: Float) {
+        val span = (count - 1 - from).coerceAtLeast(1)
+        fun env(i: Int) = (min(i - from, count - 1 - i) / min(8f, span / 2f)).coerceIn(0f, 1f)
+        fun angle(i: Int) = i * 0.24f - time * 10f + phase
+        band(c, from, color, a, { i -> sin(angle(i)) * 25f * d * env(i) },
+            { i -> (1f + 6f * abs(cos(angle(i) * 0.5f + 0.6f))) * env(i) * d })
+        // garis terang di tengah pita: nada kedua cel shading
+        band(c, from, if (color == DEEP) BLUE else CYAN, a, { i -> sin(angle(i)) * 25f * d * env(i) },
+            { i -> 1.8f * abs(cos(angle(i) * 0.5f + 0.6f)) * env(i) * d })
+    }
+
+    /** Petir zigzag kecil dan butiran cahaya di sekitar sinar. */
+    private fun sparks(c: Canvas, from: Int, time: Float, a: Float) {
+        val frame = floor(time * 14f)
+        line.strokeWidth = 1.3f * d
+        for (i in from + 2 until count - 3) {
+            val r = hash(i * 7.31f + frame * 3.17f)
+            if (r > 0.12f) continue
+            val side = if (r > 0.06f) 1f else -1f
+            var x = px[i]
+            var y = py[i] + side * (17f + 130f * (r % 0.06f)) * d
+            line.color = withAlpha(CYAN, a)
+            for (v in 1..4) {
+                val nx = x + (hash(r * 50f + v) - 0.3f) * 9f * d
+                val ny = y + (hash(r * 90f + v) - 0.5f) * 12f * d
+                c.drawLine(x, y, nx, ny, line)
+                x = nx; y = ny
+            }
+        }
+        fill.color = withAlpha(CORE, a)
+        for (i in from until count step 2) {
+            val life = hash(i * 0.91f) + time * 2.2f
+            val p = life - floor(life)
+            val v = (hash(i * 4.7f + floor(life)) - 0.5f) * 70f * d
+            c.drawCircle(px[i], py[i] + v, 1.6f * d * (1f - p), fill)
         }
     }
 
     /**
-     * Bola energi radius [r] di ([x], [y]). Sisi luarnya menghadap [ang]; [wild] mengatur panjang serabut
-     * (1 = bola depan, kecil = bola pangkal).
+     * Ledakan energi bergerigi radius [r] di ([x], [y]). Sisi luarnya (bulat) menghadap [ang], duri-durinya
+     * menyapu ke belakang. Empat lapis warna datar.
      */
-    private fun orb(c: Canvas, x: Float, y: Float, ang: Float, r: Float, wild: Float, time: Float, seed: Float, a: Float) {
+    private fun burst(c: Canvas, x: Float, y: Float, ang: Float, r: Float, time: Float, seed: Float, a: Float) {
         val frame = floor(time * 14f)
-        val pulse = 1f + 0.035f * sin(time * 22f + seed)
         c.save()
         c.translate(x, y)
         c.rotate(ang * 57.29578f)          // sumbu +x = sisi luar
 
         c.save()
-        c.scale(r * 2.1f * pulse, r * 2.1f * pulse)
+        c.scale(r * 2.6f, r * 2.6f)
         halo.alpha = (255f * a).toInt()
         c.drawCircle(0f, 0f, 1f, halo)
         c.restore()
 
-        c.save()
-        c.scale(r * pulse, r * pulse)
-        ball.alpha = (255f * a).toInt()
-        c.drawCircle(0f, 0f, 1f, ball)
-        c.restore()
-
-        // corak biru di permukaan, mengalir dari sisi luar
-        fill.color = withAlpha(BLUE, 0.9f * a)
-        for (i in 0 until 7) {
-            val v = (i - 3) / 3.6f
-            val len = r * (0.35f + 0.6f * hash(seed + i + frame * 1.3f))
-            val x0 = r * sqrt(1f - v * v) * 0.97f
-            c.drawOval(x0 - len, v * r - r * 0.05f, x0, v * r + r * 0.05f, fill)
-        }
-
-        // serabut meruncing yang melengkung ke belakang, di kedua sisi
-        for (i in 0 until 14) {
-            val side = if (i % 2 == 0) 1f else -1f
-            val k = (i / 2) / 6f                                   // 0 = dekat sumbu, 1 = paling melebar
-            val h = r * (0.55f + 1.35f * k * (0.4f + 0.6f * wild)) * side
-            val jitter = 0.75f + 0.5f * hash(seed * 5f + i + frame * 2.1f)
-            val back = r * (0.6f + (1.9f - 0.7f * k) * wild) * jitter
-            val sx = r * (1.04f - 0.12f * k)
-            val sy = side * r * 0.08f * (1f + 4f * k)
-            val ex = sx - back
-            val ey = h * (0.75f + 0.25f * jitter)
-            val t = r * (0.05f + 0.07f * hash(seed + i * 9f)) * side
-            val mx = sx - back * 0.2f
-            path.reset()
-            path.moveTo(sx, sy)
-            path.quadTo(mx, h + t, ex, ey)
-            path.quadTo(mx, h - t, sx, sy)
-            path.close()
-            fill.color = withAlpha(if (i % 5 == 2) CORE else BLUE, a)
+        for (l in BURST.indices) {
+            val k = r * SCALE[l]
+            val front = r * (1.1f - 0.08f * l)
+            c.save()
+            c.translate(front - k, 0f)     // semua lapis menempel di sisi depan
+            spikes(k, seed + l * 13f + frame * 2.9f)
+            fill.color = withAlpha(BURST[l], a)
             c.drawPath(path, fill)
+            c.restore()
         }
         c.restore()
+    }
+
+    private fun spikes(r: Float, seed: Float) {
+        val n = 7
+        path.reset()
+        path.moveTo(r, 0f)
+        for (side in intArrayOf(-1, 1)) {
+            // sisi atas dari depan ke belakang, lalu sisi bawah dari belakang ke depan
+            for (q in 0 until n) {
+                val i = if (side < 0) q else n - 1 - q
+                val u = i / (n - 1f)
+                val vx = r * (0.75f - 1.7f * u)
+                val vy = side * r * 0.95f * sqrt(min(1f, 0.25f + u * 1.8f)) * (1f - 0.55f * u * u)
+                val h = hash(seed + i * 5.3f + side)
+                val tx = vx - r * (0.55f + 0.95f * h)
+                val ty = vy + side * r * (0.2f + 0.6f * h) * (1f - 0.5f * u)
+                if (side < 0) { path.lineTo(vx, vy); path.lineTo(tx, ty) }
+                else { path.lineTo(tx, ty); path.lineTo(vx, vy) }
+            }
+            if (side < 0) path.lineTo(-r * 1.25f, 0f)
+        }
+        path.quadTo(r, r * 0.6f, r, 0f)
+        path.close()
     }
 }
