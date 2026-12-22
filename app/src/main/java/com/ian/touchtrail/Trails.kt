@@ -955,7 +955,7 @@ class PaimonTrail(d: Float) : Trail(d) {
         val sp = (3f + rnd() * 9f) * d
         val p = P(x, y, cos(ang) * sp, sin(ang) * sp, size, life, rnd() * 6.2832f, 0f, 0, prev, prev2)
         dots.add(p)
-        if (dots.size > 90) dots.removeAt(0)
+        if (dots.size > 85) dots.removeAt(0)
         return p
     }
 
