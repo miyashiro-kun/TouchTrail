@@ -7,6 +7,8 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
+import android.graphics.Path
+import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.os.SystemClock
 import kotlin.math.cos
@@ -25,6 +27,9 @@ object Lv999Assets {
     }
     val blades: List<Bitmap?> by lazy {
         listOf(load(R.drawable.lv999_blade0), load(R.drawable.lv999_blade1), load(R.drawable.lv999_blade2))
+    }
+    val gaps: List<Bitmap?> by lazy {
+        listOf(load(R.drawable.lv999_gap0), load(R.drawable.lv999_gap1), load(R.drawable.lv999_gap2))
     }
     val glows: List<Bitmap?> by lazy {
         listOf(load(R.drawable.lv999_glow0), load(R.drawable.lv999_glow1), load(R.drawable.lv999_glow2))
@@ -61,6 +66,12 @@ class Lv999Trail(d: Float) : Trail(d) {
         style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND
     }
     private val rect = RectF()
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val eraser = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
+    }
+    private val face = Path()
+    private val depth = FloatArray(8)
 
     override fun onAdd(x: Float, y: Float, t: Long, first: Boolean) {
         if (first) {
@@ -91,21 +102,25 @@ class Lv999Trail(d: Float) : Trail(d) {
     }
 
     private fun drawWings(c: Canvas, now: Long) {
-        drawCubes(c, now)
-        val head = strokes.lastOrNull()?.pts?.lastOrNull() ?: return
+        val head = strokes.lastOrNull()?.pts?.lastOrNull()
+        if (head == null) { drawCubes(c, now); return }
         if (shownAt < 0L) {
-            if (!holding || (!moved && SystemClock.uptimeMillis() - downAt < HOLD_MS)) return
+            if (!holding || (!moved && SystemClock.uptimeMillis() - downAt < HOLD_MS)) {
+                drawCubes(c, now); return
+            }
             shownAt = now; history.clear(); lastSpawn = now
         }
         val age = (now - shownAt).toFloat()
         val k = (age / 220f).coerceIn(0f, 1f)
         val pop = 1f + 2.2f * (k - 1f).pow(3) + 1.2f * (k - 1f).pow(2)
         val alpha = fade(now) * min(1f, k * 2f)
-        val s = 240f * d * pop / SRC_W
+        val s = 320f * d * pop / SRC_W
 
         // jejak: seluruh bagian sayap yang bercahaya tertinggal di lintasan jari
         history.addLast(Ghost(head.x, head.y, now))
         while (history.isNotEmpty() && now - history.first().t > TRAIL_MS) history.removeFirst()
+        // urutan lapisan: light trail -> celah transparan -> kubus -> sayap
+        val layer = c.saveLayer(null, null)
         var lx = head.x
         var ly = head.y
         for (i in history.indices.reversed()) {
@@ -113,9 +128,13 @@ class Lv999Trail(d: Float) : Trail(d) {
             if (hypot(g.x - lx, g.y - ly) < 16f * d) continue
             lx = g.x; ly = g.y
             val q = 1f - (now - g.t) / TRAIL_MS
-            drawWing(c, g.x, g.y, s, age, 0.45f * q * alpha, false)
+            drawWing(c, g.x, g.y, s, age, 0.45f * q * alpha, GLOW_PASS)
         }
-        drawWing(c, head.x, head.y, s, age, alpha, true)
+        drawWing(c, head.x, head.y, s, age, alpha, GLOW_PASS)
+        drawWing(c, head.x, head.y, s, age, alpha, GAP_PASS)
+        c.restoreToCount(layer)
+        drawCubes(c, now)
+        drawWing(c, head.x, head.y, s, age, alpha, BLADE_PASS)
 
         // kubus baru lahir di bilah, lalu terdorong menjauhi pusat sayap
         if (holding && now - lastSpawn >= 45L && cubes.size < MAX_CUBES) {
@@ -131,7 +150,7 @@ class Lv999Trail(d: Float) : Trail(d) {
         return SWING[i] * e + 1.2f * sin(age / 420f + i) * k
     }
 
-    private fun drawWing(c: Canvas, x: Float, y: Float, s: Float, age: Float, alpha: Float, solid: Boolean) {
+    private fun drawWing(c: Canvas, x: Float, y: Float, s: Float, age: Float, alpha: Float, pass: Int) {
         for (side in 0..1) {
             c.save()
             c.translate(x, y)
@@ -140,15 +159,19 @@ class Lv999Trail(d: Float) : Trail(d) {
             for (i in 2 downTo 0) {
                 c.save()
                 c.rotate(-angle(i, age), PIVOT[i * 2], PIVOT[i * 2 + 1])
-                Lv999Assets.glows[i]?.let {
-                    val o = i * 4
+                val o = i * 4
+                if (pass == GLOW_PASS) Lv999Assets.glows[i]?.let {
                     rect.set(GLOW[o], GLOW[o + 1], GLOW[o] + GLOW[o + 2], GLOW[o + 1] + GLOW[o + 3])
-                    val pulse = 0.85f + 0.15f * sin(age / 140f + i)
-                    paint.alpha = (255 * alpha * pulse).toInt()
+                    paint.alpha = (255 * alpha * (0.85f + 0.15f * sin(age / 140f + i))).toInt()
                     c.drawBitmap(it, null, rect, paint)
                 }
-                if (solid) Lv999Assets.blades[i]?.let {
-                    val o = i * 4
+                if (pass == GAP_PASS) Lv999Assets.gaps[i]?.let {
+                    rect.set(BLADE[o] - 160f, BLADE[o + 1] - 160f,
+                        BLADE[o] + BLADE[o + 2] + 160f, BLADE[o + 1] + BLADE[o + 3] + 160f)
+                    eraser.alpha = (230 * alpha).toInt()
+                    c.drawBitmap(it, null, rect, eraser)
+                }
+                if (pass == BLADE_PASS) Lv999Assets.blades[i]?.let {
                     rect.set(BLADE[o], BLADE[o + 1], BLADE[o] + BLADE[o + 2], BLADE[o + 1] + BLADE[o + 3])
                     paint.alpha = (255 * alpha).toInt()
                     c.drawBitmap(it, null, rect, paint)
@@ -195,19 +218,35 @@ class Lv999Trail(d: Float) : Trail(d) {
                 val rz = vz * cos(spin) - vx * sin(spin)
                 corner[n * 2] = x + rx
                 corner[n * 2 + 1] = y + vy * cos(0.55f) - rz * sin(0.55f)
+                depth[n] = vy * sin(0.55f) + rz * cos(0.55f)
             }
-            for (e in EDGES.indices step 2) {
-                val a = EDGES[e] * 2
-                val b = EDGES[e + 1] * 2
-                // gradasi: pangkal ungu-pink, ujung biru-cyan
-                val mix = (q.u + if (EDGES[e] and 2 == 0) -0.3f else 0.3f).coerceIn(0f, 1f)
-                line.color = blend(0xFFD45CFF.toInt(), 0xFF27D9FF.toInt(), mix)
+            // warna gradasi: pangkal ungu-pink, ujung biru-cyan
+            val base = blend(0xFFD45CFF.toInt(), 0xFF27D9FF.toInt(), q.u)
+            for (f in 0 until 6) {
+                val o = f * 4
+                var z = 0f
+                for (j in 0..3) z += depth[FACES[o + j]]
+                if (z >= 0f) continue                        // sisi belakang tidak digambar
+                face.rewind()
+                for (j in 0..3) {
+                    val n = FACES[o + j] * 2
+                    if (j == 0) face.moveTo(corner[n], corner[n + 1]) else face.lineTo(corner[n], corner[n + 1])
+                }
+                face.close()
+                line.color = base                            // halo glow
+                line.alpha = (45 * life).toInt()
+                line.strokeWidth = 8f * d
+                c.drawPath(face, line)
                 line.alpha = (90 * life).toInt()
-                line.strokeWidth = 4.5f * d
-                c.drawLine(corner[a], corner[a + 1], corner[b], corner[b + 1], line)
-                line.alpha = (255 * life).toInt()
-                line.strokeWidth = 1.2f * d
-                c.drawLine(corner[a], corner[a + 1], corner[b], corner[b + 1], line)
+                line.strokeWidth = 4f * d
+                c.drawPath(face, line)
+                fill.color = blend(base, -1, SHADE[f])
+                fill.alpha = (255 * life).toInt()
+                c.drawPath(face, fill)
+                line.color = blend(base, -1, 0.75f)          // tepi terang
+                line.alpha = (220 * life).toInt()
+                line.strokeWidth = 0.8f * d
+                c.drawPath(face, line)
             }
         }
     }
@@ -219,23 +258,24 @@ class Lv999Trail(d: Float) : Trail(d) {
 
     private fun drawPop(c: Canvas, p: Pop, age: Float) {
         val s = 170f * d / 1976f                       // koordinat tata letak dari komposisi 2048 px
-        val up = ((age - 250f) / 600f).coerceIn(0f, 1f)
-        val rise = 40f * d * (1f - (1f - up) * (1f - up))
         val out = ((LIFE - age) / 180f).coerceIn(0f, 1f)
         val blinking = age > 280f && age < 700f
         val phase = ((age - 280f) / 70f).toInt() % 2    // 3 kali kedip
         val originX = p.x - 1024f * s
-        val originY = p.y - 966f * s - 56f * d - rise   // di atas jari supaya tidak tertutup
+        val originY = p.y - 966f * s - 56f * d   // di atas jari supaya tidak tertutup
         for (i in 0..2) {                              // kiri -> tengah -> kanan; kanan paling depan
             val bmp = Lv999Assets.digits[i] ?: continue
             val k = ((age - i * 75f) / 110f).coerceIn(0f, 1f)
             if (k <= 0f) continue
+            // tiap angka langsung naik sejak muncul, dengan waktunya sendiri
+            val up = ((age - i * 75f) / 700f).coerceIn(0f, 1f)
+            val rise = 44f * d * (1f - (1f - up) * (1f - up))
             val scale = 1f + 0.8f * (1f - k) * (1f - k) + 0.12f * sin(k * Math.PI.toFloat())
             val b = i * 4
             val w = LAYOUT[b + 2] * s * scale
             val h = LAYOUT[b + 3] * s * scale
             val mx = originX + (LAYOUT[b] + LAYOUT[b + 2] / 2f) * s
-            val my = originY + (LAYOUT[b + 1] + LAYOUT[b + 3] / 2f) * s
+            val my = originY + (LAYOUT[b + 1] + LAYOUT[b + 3] / 2f) * s - rise
             rect.set(mx - w / 2, my - h / 2, mx + w / 2, my + h / 2)
             paint.alpha = (255 * k * out).toInt()
             c.drawBitmap(bmp, null, rect, paint)
@@ -260,9 +300,14 @@ class Lv999Trail(d: Float) : Trail(d) {
         const val CY = 778f
         val PIVOT = floatArrayOf(1130f, 665f, 1040f, 790f, 1165f, 815f)
         val TIP = floatArrayOf(390f, 110f, 340f, 815f, 510f, 1355f)
-        val SWING = floatArrayOf(23f, 22f, 19f)
+        val SWING = floatArrayOf(31f, 30f, 26f)
         val BLADE = floatArrayOf(169f, 68f, 1056f, 675f, 325f, 655f, 763f, 399f, 502f, 803f, 737f, 643f)
         val GLOW = floatArrayOf(-52f, 36f, 1256f, 1280f, 80f, 696f, 1028f, 912f, 272f, 844f, 896f, 1136f)
-        val EDGES = intArrayOf(0,1, 2,3, 4,5, 6,7, 0,2, 1,3, 4,6, 5,7, 0,4, 1,5, 2,6, 3,7)
+        const val GLOW_PASS = 0
+        const val GAP_PASS = 1
+        const val BLADE_PASS = 2
+        // sisi: kiri, kanan, atas, bawah, depan, belakang
+        val FACES = intArrayOf(0,2,6,4, 1,3,7,5, 0,1,5,4, 2,3,7,6, 0,1,3,2, 4,5,7,6)
+        val SHADE = floatArrayOf(0.1f, 0f, 0.55f, 0f, 0.3f, 0.2f)
     }
 }
