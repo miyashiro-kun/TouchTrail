@@ -148,7 +148,6 @@ fn main() {
                         let my = (y - h / 2).min(r.bottom - h).max(r.top);
                         menu.open(mx, my, kind);
                         showing = true;
-                        ShowWindow(menu_hwnd, SW_SHOWNOACTIVATE);
                     }
                     Ev::Press(y) => menu.press(y),
                     Ev::Release(x, y) => close = menu.release(x, y).or(close),
@@ -170,6 +169,8 @@ fn main() {
                     ShowWindow(menu_hwnd, SW_HIDE);
                 } else if let Some(pm) = menu.draw() {
                     present(menu_hwnd, &pm, menu.x, menu.y);
+                    // tampilkan setelah digambar, supaya isi lama tidak berkedip sebelum animasi
+                    ShowWindow(menu_hwnd, SW_SHOWNOACTIVATE);
                 }
             }
 
