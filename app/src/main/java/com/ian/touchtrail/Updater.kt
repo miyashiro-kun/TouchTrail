@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import org.json.JSONObject
@@ -18,7 +19,10 @@ object Updater {
     fun code(v: String) = v.removePrefix("v").split(".").map { it.toIntOrNull() ?: 0 }
         .let { p -> (0..2).fold(0) { a, i -> a * 1000 + p.getOrElse(i) { 0 } } }
 
-    private fun dir(ctx: Context) = File(ctx.filesDir, "updates").apply { mkdirs() }
+    // Android 11+: folder Download publik, tanpa izin penyimpanan. Versi lebih lama: folder internal aplikasi.
+    private fun dir(ctx: Context): File =
+        (if (Build.VERSION.SDK_INT >= 30) Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        else File(ctx.filesDir, "updates")).apply { mkdirs() }
     fun fileFor(ctx: Context, tag: String) = File(dir(ctx), "TouchTrail-v$tag.apk")
     fun tagOf(f: File) = f.name.removePrefix("TouchTrail-v").removeSuffix(".apk")
 
@@ -55,10 +59,10 @@ object Updater {
         return Info(tag, j.getString("html_url"), url, size)
     }
 
-    /** Unduh ke cache. [progress] dipanggil dengan (byte terunduh, total; total 0 bila tidak diketahui). */
+    /** Unduh APK. [progress] dipanggil dengan (byte terunduh, total; total 0 bila tidak diketahui). */
     fun download(ctx: Context, info: Info, progress: (Long, Long) -> Unit): File {
         val out = fileFor(ctx, info.tag)
-        val tmp = File(dir(ctx), "download.tmp")
+        val tmp = File(dir(ctx), "TouchTrail-download.tmp")
         val c = URL(info.apkUrl).openConnection() as HttpURLConnection
         c.connectTimeout = 10000; c.readTimeout = 15000
         if (c.responseCode !in 200..299) throw java.io.IOException("HTTP ${c.responseCode}")
