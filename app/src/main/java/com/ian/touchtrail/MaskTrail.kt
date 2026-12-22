@@ -53,9 +53,12 @@ class MaskTrail(d: Float) : Trail(d) {
     private companion object {
         const val SIDE = 4             // kolom jaring tiap sisi lipatan
         const val MESH_Y = 8
-        const val THICK = 0.0385f       // tebal topeng (fraksi tingginya)
+        const val THICK = 0.0715f      // tebal topeng (fraksi tingginya)
         const val LAYERS = 7
         const val BEND = 0.28f         // kemiringan tiap sisi ke belakang
+        const val RIBBON_CHANCE = 0.45f   // peluang topeng memunculkan pita saat pecah
+        const val RIBBON_POINTS = 18      // jumlah titik rantai pita
+        const val RIBBON_SEG = 10f        // panjang tiap ruas (dp), total sekitar 170 dp
     }
 
     private class Mask(
@@ -72,6 +75,16 @@ class MaskTrail(d: Float) : Trail(d) {
         val w: Float, val h: Float, val red: Boolean,
         var rot: Float, val rotV: Float, val flipF: Float, val phase: Float, val life: Float
     ) { var age = 0f }
+
+    /** Pita panjang: kepalanya terlempar, titik-titik di belakangnya terseret seperti rantai. */
+    private class Ribbon(
+        x: Float, y: Float, var vx: Float, var vy: Float,
+        val width: Float, val phase: Float, val life: Float
+    ) {
+        val px = FloatArray(RIBBON_POINTS) { x }
+        val py = FloatArray(RIBBON_POINTS) { y }
+        var age = 0f
+    }
 
     private class Shatter(val n: Int, bmp: Bitmap) {
         val cx = FloatArray(n); val cy = FloatArray(n)
@@ -90,6 +103,10 @@ class MaskTrail(d: Float) : Trail(d) {
     private val masks = ArrayList<Mask>()
     private val confetti = ArrayList<Confetti>()
     private val shatters = ArrayList<Shatter>()
+    private val ribbons = ArrayList<Ribbon>()
+    private val ribbonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND
+    }
 
     private var lastX = 0f
     private var lastY = 0f
@@ -156,7 +173,7 @@ class MaskTrail(d: Float) : Trail(d) {
         }
     }
 
-    override fun hasLive(): Boolean = masks.isNotEmpty() || confetti.isNotEmpty() || shatters.isNotEmpty()
+    override fun hasLive(): Boolean = masks.isNotEmpty() || confetti.isNotEmpty() || shatters.isNotEmpty() || ribbons.isNotEmpty()
 
     override fun render(c: Canvas, now: Long, dt: Long) {
         val ds = dt / 1000f
@@ -174,6 +191,16 @@ class MaskTrail(d: Float) : Trail(d) {
             p.y += p.vy * ds
             p.rot += p.rotV * ds
             drawConfetti(c, p)
+            i++
+        }
+
+        i = 0
+        while (i < ribbons.size) {
+            val r = ribbons[i]
+            r.age += ds
+            if (r.age >= r.life) { ribbons.removeAt(i); continue }
+            moveRibbon(r, ds)
+            drawRibbon(c, r)
             i++
         }
 
@@ -212,6 +239,59 @@ class MaskTrail(d: Float) : Trail(d) {
             c.drawRect(-p.w / 2f, -p.h / 2f, p.w / 2f, p.h / 2f, edge)
         }
         c.restore()
+    }
+
+    /** Kadang-kadang 1 sampai 3 pita merah menyembur dari topeng yang pecah. */
+    private fun popRibbons(x: Float, y: Float) {
+        if (rnd() >= RIBBON_CHANCE) return
+        repeat(1 + Random.nextInt(3)) {
+            if (ribbons.size >= 8) return
+            val a = rnd() * 6.2831855f
+            val v = (260f + rnd() * 220f) * d
+            ribbons.add(Ribbon(
+                x, y, cos(a) * v, sin(a) * v - 180f * d,
+                (4f + rnd() * 2.5f) * d, rnd() * 6.2831855f, 1.6f + rnd() * 0.8f))
+        }
+    }
+
+    private fun moveRibbon(r: Ribbon, ds: Float) {
+        val drag = (1f - 2.2f * ds).coerceAtLeast(0f)
+        r.vx *= drag
+        r.vy = r.vy * drag + 300f * d * ds
+        r.px[0] += r.vx * ds
+        r.py[0] += r.vy * ds
+        val seg = RIBBON_SEG * d
+        for (k in 1 until RIBBON_POINTS) {
+            r.py[k] += 40f * d * ds          // ekor ikut melorot pelan
+            val dx = r.px[k] - r.px[k - 1]
+            val dy = r.py[k] - r.py[k - 1]
+            val len = hypot(dx, dy)
+            if (len > seg) {
+                r.px[k] = r.px[k - 1] + dx / len * seg
+                r.py[k] = r.py[k - 1] + dy / len * seg
+            }
+        }
+    }
+
+    /** Pita bergelombang; lebarnya menyempit dan warnanya menggelap saat terpelintir. */
+    private fun drawRibbon(c: Canvas, r: Ribbon) {
+        val a = ((1f - r.age / r.life) / 0.35f).coerceIn(0f, 1f)
+        var ax = r.px[0]
+        var ay = r.py[0]
+        for (k in 1 until RIBBON_POINTS) {
+            val dx = r.px[k] - r.px[k - 1]
+            val dy = r.py[k] - r.py[k - 1]
+            val len = hypot(dx, dy).coerceAtLeast(0.001f)
+            val wave = sin(k * 0.9f - r.age * 11f + r.phase) * 5f * d
+            val bx = r.px[k] - dy / len * wave
+            val by = r.py[k] + dx / len * wave
+            val twist = cos(k * 0.55f - r.age * 7f + r.phase)
+            ribbonPaint.color = withAlpha(if (twist > 0f) 0xFFE0202C.toInt() else 0xFF9C0F1A.toInt(), a)
+            ribbonPaint.strokeWidth = r.width * (0.35f + 0.65f * abs(twist))
+            c.drawLine(ax, ay, bx, by, ribbonPaint)
+            ax = bx
+            ay = by
+        }
     }
 
     /** Sudut flip: satu putaran penuh selama umur topeng, melambat saat menghadap depan. */
@@ -355,6 +435,7 @@ class MaskTrail(d: Float) : Trail(d) {
         }
         shatters.add(sh)
         pop(m.x, m.y, m.w, 10)          // sedikit konfeti merah putih ikut menyembur
+        popRibbons(m.x, m.y)
     }
 
     private fun drawShatter(c: Canvas, sh: Shatter, ds: Float) {
