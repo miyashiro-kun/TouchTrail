@@ -53,6 +53,8 @@ class MaskTrail(d: Float) : Trail(d) {
     private companion object {
         const val SIDE = 4             // kolom jaring tiap sisi lipatan
         const val MESH_Y = 8
+        const val THICK = 0.11f        // tebal topeng (fraksi tingginya)
+        const val LAYERS = 7
         const val BEND = 0.28f         // kemiringan tiap sisi ke belakang
     }
 
@@ -104,6 +106,9 @@ class MaskTrail(d: Float) : Trail(d) {
     private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val backPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
         colorFilter = PorterDuffColorFilter(0x66000000, PorterDuff.Mode.SRC_ATOP)   // sisi belakang digelapkan
+    }
+    private val sidePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+        colorFilter = PorterDuffColorFilter(0x80200810.toInt(), PorterDuff.Mode.SRC_ATOP)   // warna sisi tebal
     }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 0.6f * d }
@@ -225,13 +230,13 @@ class MaskTrail(d: Float) : Trail(d) {
      * Titik ([u], [v]) topeng (-1..1) pada bentuk terlipat: garis lipat paling depan, sisi kiri dan kanan menekuk
      * ke belakang. Diputar [th], dimiringkan, lalu diproyeksikan. Hasil (relatif pusat topeng) ditaruh di [tmp].
      */
-    private fun project(m: Mask, th: Float, u: Float, v: Float) {
+    private fun project(m: Mask, th: Float, u: Float, v: Float, depth: Float = 0f) {
         val x0 = u * m.w / 2f
         val y0 = v * m.h / 2f
-        val z0 = m.w * 0.06f - abs(u - creaseU(m, v)) * m.w / 2f * BEND
+        val z0 = m.w * 0.06f - abs(u - creaseU(m, v)) * m.w / 2f * BEND - depth
         val x = x0 * cos(th) + z0 * sin(th)
         val z1 = -x0 * sin(th) + z0 * cos(th)
-        val tilt = 0.14f * sin(1.4f * m.age)
+        val tilt = 0.2f + 0.14f * sin(1.4f * m.age)     // sedikit mendongak supaya tebal sisi bawah terlihat
         val y = y0 * cos(tilt) - z1 * sin(tilt)
         val z = y0 * sin(tilt) + z1 * cos(tilt)
         val persp = m.h * 3.4f / (m.h * 3.4f - z)
@@ -246,6 +251,25 @@ class MaskTrail(d: Float) : Trail(d) {
         val a = min(inT * 1.4f, 1f)
         if (a <= 0.01f) return
         val th = flipOf(m)
+        c.save()
+        c.translate(m.x, m.y)
+        c.rotate(m.rot0 + m.rotV * m.age)
+        c.scale(sc, sc)
+        // tebal: tumpukan lapisan dari yang terjauh ke yang terdekat; lapisan terakhir adalah permukaan topeng
+        val front = cos(th) > 0f
+        val thick = m.h * THICK
+        for (n in 0..LAYERS) {
+            val surface = n == LAYERS
+            val depth = thick * (if (front) LAYERS - n else n) / LAYERS
+            val paint = if (!surface) sidePaint else if (front) bmpPaint else backPaint
+            paint.alpha = (255f * a).toInt()
+            drawLayer(c, m, th, depth, paint)
+        }
+        c.restore()
+    }
+
+    /** Gambar satu lapisan topeng terlipat pada kedalaman [depth] di belakang permukaan depan. */
+    private fun drawLayer(c: Canvas, m: Mask, th: Float, depth: Float, paint: Paint) {
         // jaring dengan satu kolom titik tepat di garis lipat, supaya tekukannya tajam
         var k = 0
         for (j in 0..MESH_Y) {
@@ -253,18 +277,12 @@ class MaskTrail(d: Float) : Trail(d) {
             val cu = creaseU(m, v)
             for (i in 0..2 * SIDE) {
                 val u = if (i <= SIDE) -1f + (cu + 1f) * i / SIDE else cu + (1f - cu) * (i - SIDE) / SIDE
-                project(m, th, u, v)
+                project(m, th, u, v, depth)
                 verts[k] = tmp[0]; verts[k + 1] = tmp[1]
                 uvs[k] = (u + 1f) / 2f * m.bmp.width; uvs[k + 1] = (v + 1f) / 2f * m.bmp.height
                 k += 2
             }
         }
-        c.save()
-        c.translate(m.x, m.y)
-        c.rotate(m.rot0 + m.rotV * m.age)
-        c.scale(sc, sc)
-        val paint = if (cos(th) > 0f) bmpPaint else backPaint
-        paint.alpha = (255f * a).toInt()
         paint.shader = m.shader
         // separuh yang lebih jauh digambar dulu supaya tidak menimpa yang dekat
         val farFirst = sin(th) < 0f
@@ -282,7 +300,6 @@ class MaskTrail(d: Float) : Trail(d) {
             }
             c.drawVertices(Canvas.VertexMode.TRIANGLES, q, tri, 0, triUv, 0, null, 0, null, 0, 0, paint)
         }
-        c.restore()
     }
 
     /**
