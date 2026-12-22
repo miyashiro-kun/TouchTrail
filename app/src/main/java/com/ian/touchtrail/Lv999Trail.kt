@@ -11,6 +11,7 @@ import android.graphics.Path
 import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.os.SystemClock
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
@@ -40,7 +41,13 @@ object Lv999Assets {
 class Lv999Trail(d: Float) : Trail(d) {
     override val fadeMs = 450L
 
-    private class Ghost(val x: Float, val y: Float, val t: Long)
+    private class Ghost(val x: Float, val y: Float, val t: Long, val heading: Float)
+    private var heading = 0f          // derajat: 0 = atas, 90 = kanan, -90 = kiri, 180 = bawah
+    private var target = 0f
+    private var anchorX = 0f
+    private var anchorY = 0f
+    private var movedAt = 0L
+    private var lastFrame = 0L
     private class Cube(val x: Float, val y: Float, val vx: Float, val vy: Float,
                        val size: Float, val phase: Float, val u: Float, val born: Long)
     private val history = ArrayDeque<Ghost>()
@@ -109,6 +116,8 @@ class Lv999Trail(d: Float) : Trail(d) {
                 drawCubes(c, now); return
             }
             shownAt = now; history.clear(); lastSpawn = now
+            heading = 0f; target = 0f; lastFrame = now; movedAt = now
+            anchorX = downX; anchorY = downY
         }
         val age = (now - shownAt).toFloat()
         val k = (age / 220f).coerceIn(0f, 1f)
@@ -117,7 +126,8 @@ class Lv999Trail(d: Float) : Trail(d) {
         val s = 320f * d * pop / SRC_W
 
         // jejak: seluruh bagian sayap yang bercahaya tertinggal di lintasan jari
-        history.addLast(Ghost(head.x, head.y, now))
+        steer(head.x, head.y, now)
+        history.addLast(Ghost(head.x, head.y, now, heading))
         while (history.isNotEmpty() && now - history.first().t > TRAIL_MS) history.removeFirst()
         // urutan lapisan: light trail -> celah transparan -> kubus -> sayap
         val layer = c.saveLayer(null, null)
@@ -128,19 +138,33 @@ class Lv999Trail(d: Float) : Trail(d) {
             if (hypot(g.x - lx, g.y - ly) < 16f * d) continue
             lx = g.x; ly = g.y
             val q = 1f - (now - g.t) / TRAIL_MS
-            drawWing(c, g.x, g.y, s, age, 0.45f * q * alpha, GLOW_PASS)
+            drawWing(c, g.x, g.y, g.heading, s, age, 0.45f * q * alpha, GLOW_PASS)
         }
-        drawWing(c, head.x, head.y, s, age, alpha, GLOW_PASS)
-        drawWing(c, head.x, head.y, s, age, alpha, GAP_PASS)
+        drawWing(c, head.x, head.y, heading, s, age, alpha, GLOW_PASS)
+        drawWing(c, head.x, head.y, heading, s, age, alpha, GAP_PASS)
         c.restoreToCount(layer)
         drawCubes(c, now)
-        drawWing(c, head.x, head.y, s, age, alpha, BLADE_PASS)
+        drawWing(c, head.x, head.y, heading, s, age, alpha, BLADE_PASS)
 
         // kubus baru lahir di bilah, lalu terdorong menjauhi pusat sayap
         if (holding && now - lastSpawn >= 45L && cubes.size < MAX_CUBES) {
             lastSpawn = now
             repeat(2) { spawnCube(head.x, head.y, s, age, now) }
         }
+    }
+
+    /** Arahkan sayap ke arah geseran; diam sebentar = kembali tegak. */
+    private fun steer(x: Float, y: Float, now: Long) {
+        val dx = x - anchorX
+        val dy = y - anchorY
+        if (hypot(dx, dy) > 10f * d) {
+            target = atan2(dx, -dy) * (180f / Math.PI.toFloat())
+            anchorX = x; anchorY = y; movedAt = now
+        } else if (holding && now - movedAt > 350L) target = 0f
+        val diff = ((target - heading) % 360f + 540f) % 360f - 180f   // putaran terpendek
+        val step = ((now - lastFrame) / 110f).coerceIn(0f, 1f)
+        heading = (heading + diff * step) % 360f
+        lastFrame = now
     }
 
     /** Sudut putar bilah (derajat): dari pose netral turun ke bawah, sedikit melewati lalu diam. */
@@ -150,10 +174,11 @@ class Lv999Trail(d: Float) : Trail(d) {
         return SWING[i] * e + 1.2f * sin(age / 420f + i) * k
     }
 
-    private fun drawWing(c: Canvas, x: Float, y: Float, s: Float, age: Float, alpha: Float, pass: Int) {
+    private fun drawWing(c: Canvas, x: Float, y: Float, rot: Float, s: Float, age: Float, alpha: Float, pass: Int) {
         for (side in 0..1) {
             c.save()
             c.translate(x, y)
+            c.rotate(rot)
             c.scale(if (side == 0) s else -s, s)
             c.translate(-CX, -CY)
             for (i in 2 downTo 0) {
@@ -191,8 +216,12 @@ class Lv999Trail(d: Float) : Trail(d) {
         val dy = (TIP[i * 2 + 1] - py) * u
         val r = -angle(i, age) * (Math.PI.toFloat() / 180f)
         var ox = (px + dx * cos(r) - dy * sin(r) - CX) * s
-        val oy = (py + dx * sin(r) + dy * cos(r) - CY) * s
+        var oy = (py + dx * sin(r) + dy * cos(r) - CY) * s
         if (Random.nextBoolean()) ox = -ox
+        val h = heading * (Math.PI.toFloat() / 180f)      // ikut arah sayap
+        val hx = ox * cos(h) - oy * sin(h)
+        oy = ox * sin(h) + oy * cos(h)
+        ox = hx
         val len = hypot(ox, oy).coerceAtLeast(1f)
         val v = (45f + 75f * Random.nextFloat()) * d / 1000f   // piksel per ms
         cubes.add(Cube(x + ox, y + oy, ox / len * v, oy / len * v + 0.02f * d,
