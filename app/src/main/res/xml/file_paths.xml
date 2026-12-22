@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <cache-path name="updates" path="updates/" />
+    <!-- Android 11+ -->
+    <external-path name="download" path="Download/" />
+    <!-- Android 10 ke bawah -->
+    <files-path name="updates" path="updates/" />
 </paths>
