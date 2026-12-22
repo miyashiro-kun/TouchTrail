@@ -9,10 +9,12 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.RectF
 import android.os.SystemClock
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.random.Random
 
 object Lv999Assets {
     private var app: Context? = null
@@ -21,12 +23,25 @@ object Lv999Assets {
     val digits: List<Bitmap?> by lazy {
         listOf(load(R.drawable.lv999_0), load(R.drawable.lv999_1), load(R.drawable.lv999_2))
     }
-    val wing: Bitmap? by lazy { load(R.drawable.lv999_wing) }
+    val blades: List<Bitmap?> by lazy {
+        listOf(load(R.drawable.lv999_blade0), load(R.drawable.lv999_blade1), load(R.drawable.lv999_blade2))
+    }
+    val glows: List<Bitmap?> by lazy {
+        listOf(load(R.drawable.lv999_glow0), load(R.drawable.lv999_glow1), load(R.drawable.lv999_glow2))
+    }
 }
 
 /** Tap: "999" muncul kiri-tengah-kanan, berkedip sambil naik. Tahan/geser: sayap di jari dengan light trail. */
 class Lv999Trail(d: Float) : Trail(d) {
-    override val fadeMs = 350L
+    override val fadeMs = 450L
+
+    private class Ghost(val x: Float, val y: Float, val t: Long)
+    private class Cube(val x: Float, val y: Float, val vx: Float, val vy: Float,
+                       val size: Float, val phase: Float, val u: Float, val born: Long)
+    private val history = ArrayDeque<Ghost>()
+    private val cubes = ArrayList<Cube>()
+    private val corner = FloatArray(16)
+    private var lastSpawn = 0L
 
     private class Pop(val x: Float, val y: Float) { var born = -1L }
     private val pops = ArrayList<Pop>()
@@ -62,7 +77,7 @@ class Lv999Trail(d: Float) : Trail(d) {
         holding = false
     }
 
-    override fun hasLive() = pops.isNotEmpty()
+    override fun hasLive() = pops.isNotEmpty() || cubes.isNotEmpty()
 
     override fun render(c: Canvas, now: Long, dt: Long) {
         drawWings(c, now)
@@ -76,39 +91,130 @@ class Lv999Trail(d: Float) : Trail(d) {
     }
 
     private fun drawWings(c: Canvas, now: Long) {
+        drawCubes(c, now)
         val head = strokes.lastOrNull()?.pts?.lastOrNull() ?: return
         if (shownAt < 0L) {
             if (!holding || (!moved && SystemClock.uptimeMillis() - downAt < HOLD_MS)) return
-            shownAt = now
+            shownAt = now; history.clear(); lastSpawn = now
         }
-        val bmp = Lv999Assets.wing ?: return
-        val alpha = fade(now)
-        val k = ((now - shownAt) / 220f).coerceIn(0f, 1f)
-        val pop = 1f + 2.2f * (k - 1f).pow(3) + 1.2f * (k - 1f).pow(2)   // memantul sedikit
-        val w = 240f * d * pop
-        val s = w / SRC_W
-        val flap = 1f + 0.035f * sin((now - shownAt) / 130f)
+        val age = (now - shownAt).toFloat()
+        val k = (age / 220f).coerceIn(0f, 1f)
+        val pop = 1f + 2.2f * (k - 1f).pow(3) + 1.2f * (k - 1f).pow(2)
+        val alpha = fade(now) * min(1f, k * 2f)
+        val s = 240f * d * pop / SRC_W
 
-        // light trail: tiap ujung sayap biru mengulang lintasan jari
-        for (i in 0 until TIPS.size step 2) for (side in intArrayOf(-1, 1)) {
-            val ox = side * (CX - TIPS[i]) * s * flap
-            val oy = (TIPS[i + 1] - CY) * s
-            eachRecent(now, 420L) { a, b, q ->
-                line.color = 0xFF27D9FF.toInt()
-                line.alpha = (90 * q * alpha * k).toInt()
-                line.strokeWidth = 11f * d * q
-                c.drawLine(a.x + ox, a.y + oy, b.x + ox, b.y + oy, line)
-                line.color = 0xFFDDFBFF.toInt()
-                line.alpha = (230 * q * alpha * k).toInt()
-                line.strokeWidth = 2.6f * d * q
-                c.drawLine(a.x + ox, a.y + oy, b.x + ox, b.y + oy, line)
+        // jejak: seluruh bagian sayap yang bercahaya tertinggal di lintasan jari
+        history.addLast(Ghost(head.x, head.y, now))
+        while (history.isNotEmpty() && now - history.first().t > TRAIL_MS) history.removeFirst()
+        var lx = head.x
+        var ly = head.y
+        for (i in history.indices.reversed()) {
+            val g = history[i]
+            if (hypot(g.x - lx, g.y - ly) < 16f * d) continue
+            lx = g.x; ly = g.y
+            val q = 1f - (now - g.t) / TRAIL_MS
+            drawWing(c, g.x, g.y, s, age, 0.45f * q * alpha, false)
+        }
+        drawWing(c, head.x, head.y, s, age, alpha, true)
+
+        // kubus baru lahir di bilah, lalu terdorong menjauhi pusat sayap
+        if (holding && now - lastSpawn >= 45L && cubes.size < MAX_CUBES) {
+            lastSpawn = now
+            repeat(2) { spawnCube(head.x, head.y, s, age, now) }
+        }
+    }
+
+    /** Sudut putar bilah (derajat): dari pose netral turun ke bawah, sedikit melewati lalu diam. */
+    private fun angle(i: Int, age: Float): Float {
+        val k = ((age - 120f - i * 70f) / 420f).coerceIn(0f, 1f)
+        val e = 1f + 2.7f * (k - 1f).pow(3) + 1.7f * (k - 1f).pow(2)
+        return SWING[i] * e + 1.2f * sin(age / 420f + i) * k
+    }
+
+    private fun drawWing(c: Canvas, x: Float, y: Float, s: Float, age: Float, alpha: Float, solid: Boolean) {
+        for (side in 0..1) {
+            c.save()
+            c.translate(x, y)
+            c.scale(if (side == 0) s else -s, s)
+            c.translate(-CX, -CY)
+            for (i in 2 downTo 0) {
+                c.save()
+                c.rotate(-angle(i, age), PIVOT[i * 2], PIVOT[i * 2 + 1])
+                Lv999Assets.glows[i]?.let {
+                    val o = i * 4
+                    rect.set(GLOW[o], GLOW[o + 1], GLOW[o] + GLOW[o + 2], GLOW[o + 1] + GLOW[o + 3])
+                    val pulse = 0.85f + 0.15f * sin(age / 140f + i)
+                    paint.alpha = (255 * alpha * pulse).toInt()
+                    c.drawBitmap(it, null, rect, paint)
+                }
+                if (solid) Lv999Assets.blades[i]?.let {
+                    val o = i * 4
+                    rect.set(BLADE[o], BLADE[o + 1], BLADE[o] + BLADE[o + 2], BLADE[o + 1] + BLADE[o + 3])
+                    paint.alpha = (255 * alpha).toInt()
+                    c.drawBitmap(it, null, rect, paint)
+                }
+                c.restore()
+            }
+            c.restore()
+        }
+    }
+
+    private fun spawnCube(x: Float, y: Float, s: Float, age: Float, now: Long) {
+        val i = Random.nextInt(3)
+        val u = 0.3f + 0.7f * Random.nextFloat()          // 0 = pangkal, 1 = ujung
+        val px = PIVOT[i * 2]
+        val py = PIVOT[i * 2 + 1]
+        val dx = (TIP[i * 2] - px) * u
+        val dy = (TIP[i * 2 + 1] - py) * u
+        val r = -angle(i, age) * (Math.PI.toFloat() / 180f)
+        var ox = (px + dx * cos(r) - dy * sin(r) - CX) * s
+        val oy = (py + dx * sin(r) + dy * cos(r) - CY) * s
+        if (Random.nextBoolean()) ox = -ox
+        val len = hypot(ox, oy).coerceAtLeast(1f)
+        val v = (45f + 75f * Random.nextFloat()) * d / 1000f   // piksel per ms
+        cubes.add(Cube(x + ox, y + oy, ox / len * v, oy / len * v + 0.02f * d,
+            (2.5f + 4f * Random.nextFloat()) * d, Random.nextFloat() * 6.28f, u, now))
+    }
+
+    private fun drawCubes(c: Canvas, now: Long) {
+        val it = cubes.iterator()
+        while (it.hasNext()) {
+            val q = it.next()
+            val t = (now - q.born).toFloat()
+            if (t >= CUBE_MS) { it.remove(); continue }
+            val life = 1f - t / CUBE_MS
+            val x = q.x + q.vx * t
+            val y = q.y + q.vy * t
+            val spin = q.phase + t / 260f
+            val h = q.size * (0.6f + 0.4f * life)
+            for (n in 0..7) {                                // 8 titik sudut diputar 3D
+                val vx = if (n and 1 == 0) -h else h
+                val vy = if (n and 2 == 0) -h else h
+                val vz = if (n and 4 == 0) -h else h
+                val rx = vx * cos(spin) + vz * sin(spin)
+                val rz = vz * cos(spin) - vx * sin(spin)
+                corner[n * 2] = x + rx
+                corner[n * 2 + 1] = y + vy * cos(0.55f) - rz * sin(0.55f)
+            }
+            for (e in EDGES.indices step 2) {
+                val a = EDGES[e] * 2
+                val b = EDGES[e + 1] * 2
+                // gradasi: pangkal ungu-pink, ujung biru-cyan
+                val mix = (q.u + if (EDGES[e] and 2 == 0) -0.3f else 0.3f).coerceIn(0f, 1f)
+                line.color = blend(0xFFD45CFF.toInt(), 0xFF27D9FF.toInt(), mix)
+                line.alpha = (90 * life).toInt()
+                line.strokeWidth = 4.5f * d
+                c.drawLine(corner[a], corner[a + 1], corner[b], corner[b + 1], line)
+                line.alpha = (255 * life).toInt()
+                line.strokeWidth = 1.2f * d
+                c.drawLine(corner[a], corner[a + 1], corner[b], corner[b + 1], line)
             }
         }
-        val left = head.x - CX * s * flap
-        val top = head.y - CY * s
-        rect.set(left, top, left + SRC_W * s * flap, top + SRC_H * s)
-        paint.alpha = (255 * alpha * min(1f, k * 2f)).toInt()
-        c.drawBitmap(bmp, null, rect, paint)
+    }
+
+    private fun blend(a: Int, b: Int, f: Float): Int {
+        fun ch(sh: Int) = (((a shr sh) and 255) * (1 - f) + ((b shr sh) and 255) * f).toInt() shl sh
+        return (0xFF shl 24) or ch(16) or ch(8) or ch(0)
     }
 
     private fun drawPop(c: Canvas, p: Pop, age: Float) {
@@ -145,11 +251,18 @@ class Lv999Trail(d: Float) : Trail(d) {
         const val LIFE = 950f
         /** x, y, lebar, tinggi tiap angka pada komposisi 2.png. */
         val LAYOUT = floatArrayOf(36f, 956f, 540f, 620f, 496f, 620f, 736f, 920f, 940f, 356f, 1072f, 1080f)
-        // ukuran, pusat, dan ujung biru sayap kiri pada 3.png (2618x1472)
+        const val TRAIL_MS = 320f
+        const val CUBE_MS = 750f
+        const val MAX_CUBES = 60
+        // koordinat pada komposisi 2618x1472 (sayap kiri; kanan dicerminkan)
         const val SRC_W = 2618f
-        const val SRC_H = 1472f
         const val CX = 1288f
         const val CY = 778f
-        val TIPS = floatArrayOf(390f, 105f, 500f, 590f, 515f, 1355f)
+        val PIVOT = floatArrayOf(1130f, 665f, 1040f, 790f, 1165f, 815f)
+        val TIP = floatArrayOf(390f, 110f, 340f, 815f, 510f, 1355f)
+        val SWING = floatArrayOf(23f, 22f, 19f)
+        val BLADE = floatArrayOf(169f, 68f, 1056f, 675f, 325f, 655f, 763f, 399f, 502f, 803f, 737f, 643f)
+        val GLOW = floatArrayOf(-52f, 36f, 1256f, 1280f, 80f, 696f, 1028f, 912f, 272f, 844f, 896f, 1136f)
+        val EDGES = intArrayOf(0,1, 2,3, 4,5, 6,7, 0,2, 1,3, 4,6, 5,7, 0,4, 1,5, 2,6, 3,7)
     }
 }
