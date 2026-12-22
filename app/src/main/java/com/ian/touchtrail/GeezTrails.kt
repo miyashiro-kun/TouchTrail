@@ -1760,9 +1760,15 @@ class EqualizerTrail(d: Float) : Trail(d) {
     override fun onAdd(x: Float, y: Float, t: Long, first: Boolean) {
         if (!first && hypot(x - lastX, y - lastY) < 11f * d) return
         lastX = x; lastY = y
-        bars.add(Bar(x, y, t, (22f + rnd() * 26f) * d, rnd() * 6.28f, (n * 14f) % 360f, n % MusicLevel.BANDS))
+        bars.add(Bar(x, y, t, (22f + rnd() * 26f) * d, rnd() * 6.28f, (n * 14f) % 360f, bandOf(n)))
         n++
         if (bars.size > 60) bars.removeAt(0)
+    }
+
+    /** Bolak-balik bass → treble → bass, tanpa lompatan saat berulang. */
+    private fun bandOf(i: Int): Int {
+        val k = i % (2 * MusicLevel.BANDS - 2)
+        return if (k < MusicLevel.BANDS) k else 2 * MusicLevel.BANDS - 2 - k
     }
 
     override fun hasLive() = bars.isNotEmpty()

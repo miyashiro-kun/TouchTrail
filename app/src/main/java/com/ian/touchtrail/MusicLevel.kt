@@ -11,6 +11,7 @@ import android.os.SystemClock
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.ln
+import kotlin.math.pow
 import kotlin.math.sin
 
 /**
@@ -23,6 +24,7 @@ object MusicLevel {
     private val edges = intArrayOf(1, 3, 6, 12, 24, 48, 96, 192, 384)
     private val main = Handler(Looper.getMainLooper())
     private val levels = FloatArray(BANDS)
+    private val peaks = FloatArray(BANDS)
     private var buf = ByteArray(0)
     private var vis: Visualizer? = null
     private var app: Context? = null
@@ -35,6 +37,7 @@ object MusicLevel {
     private var lastCheck = 0L
     private var lastHash = 0
     private var changedAt = 0L
+    private var gain = 1f
 
     // jalur cadangan: LevelHelper dengan hak shell (ADB bawaan)
     @Volatile private var remote: Process? = null
@@ -58,13 +61,19 @@ object MusicLevel {
     fun level(band: Int): Float? {
         val x = measure(band) ?: return null
         // Visualizer bisa terus mengembalikan data terakhir setelah musik dijeda
-        return if (musicActive(SystemClock.uptimeMillis())) x else null
+        return if (musicActive(SystemClock.uptimeMillis())) x * gain else null
     }
 
     private fun musicActive(now: Long): Boolean {
         if (now - lastCheck >= 200L) {
             lastCheck = now
-            playing = app?.getSystemService(AudioManager::class.java)?.isMusicActive == true
+            val am = app?.getSystemService(AudioManager::class.java)
+            playing = am?.isMusicActive == true
+            if (am != null) {
+                // data Visualizer dinormalisasi (tidak ikut volume), jadi volume media dikalikan di sini
+                val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                gain = (am.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max).pow(0.7f)
+            }
         }
         return playing
     }
@@ -157,8 +166,12 @@ object MusicLevel {
     }
 
     private fun smooth(b: Int, x: Float, now: Long) {
+        // tiap band dibandingkan dengan puncaknya sendiri, supaya treble tidak selalu kalah dari bass
+        peaks[b] = maxOf(x, peaks[b] * 0.995f, 0.25f)
+        val r = x / peaks[b]
+        val y = r * r
         // naik cepat, turun pelan
-        levels[b] = if (x > levels[b]) x else levels[b] * 0.8f + x * 0.2f
+        levels[b] = if (y > levels[b]) y else levels[b] * 0.8f + y * 0.2f
         if (x > 0.15f) lastSound = now
     }
 
