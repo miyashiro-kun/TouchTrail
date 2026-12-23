@@ -182,6 +182,18 @@ fn glowing(pm: &mut Pixmap, paths: &[Path], (x, y): P, size: f32, rot: f32, c: R
     for path in paths { pm.fill_path(path, &core, FillRule::Winding, ts, None); }
 }
 
+/// Not selalu tegak, dengan pendar tambahan yang lebih lebar dan terang.
+fn radiant(pm: &mut Pixmap, paths: &[Path], (x, y): P, size: f32, c: Rgb, alpha: f32, d: f32) {
+    if size <= 0.05 || alpha <= 0.01 { return; }
+    let ts = Transform::from_scale(size, size).post_translate(x, y);
+    for (width, a) in [(16.0, 0.08), (11.0, 0.15), (6.0, 0.30)] {
+        let stroke = Stroke { width: width * d / size, line_join: LineJoin::Round, line_cap: LineCap::Round, ..Default::default() };
+        let glow = paint(c, a * alpha);
+        for path in paths { pm.stroke_path(path, &glow, &stroke, ts, None); }
+    }
+    glowing(pm, paths, (x, y), size, 0.0, c, alpha, d);
+}
+
 /// Titik spiral: u 0..1 dari dalam ke luar, `offset` = geser menjauhi pusat.
 fn spiral((cx, cy): P, u: f32, spin: f32, offset: f32, d: f32) -> P {
     let r = INNER * d * (OUTER / INNER).powf(u) + offset;
@@ -408,11 +420,9 @@ impl Melody {
             let hit = (self.level[band] * 0.45 + (self.level[band] - self.usual[band]).max(0.0) * 2.0).min(1.0);
             let gap = line_gap(u, d);
             let p = spiral(c, u, spin, hit * gap * JUMP, d);
-            // not berdiri tegak lurus terhadap garis
-            let rot = (u * TURNS * TAU + spin).to_degrees();
             let edge = (u / 0.06).min((1.0 - u) / 0.08).clamp(0.0, 1.0);
             let size = gap * 0.95 * (1.0 + 0.35 * hit);
-            glowing(pm, &self.notes[i % 3], p, size, rot, mix(PURPLE, GOLD, u), fade * edge * taper(u / grown).max(0.15), d);
+            radiant(pm, &self.notes[i % 3], p, size, mix(PURPLE, GOLD, u), fade * edge * taper(u / grown).max(0.15), d);
         }
     }
 
@@ -465,12 +475,10 @@ impl Melody {
             match q.kind {
                 Kind::Gold => {
                     let size = q.size * pop_in(t * 1.5);
-                    let tilt = (t / 180.0 + q.phase).sin() * 14.0;
-                    glowing(pm, &self.notes[q.shape], p, size, tilt, GOLD, fade, d);
+                    radiant(pm, &self.notes[q.shape], p, size, GOLD, fade, d);
                 }
                 Kind::Note => {
-                    let tilt = (t / 220.0 + q.phase).sin() * 16.0;
-                    glowing(pm, &self.notes[q.shape], p, q.size, tilt, PURPLE, fade, d);
+                    radiant(pm, &self.notes[q.shape], p, q.size, PURPLE, fade, d);
                 }
                 Kind::Feather => {
                     let swing = (t / 260.0 + q.phase).cos() * 45.0 + if q.phase > PI { 40.0 } else { -40.0 };
