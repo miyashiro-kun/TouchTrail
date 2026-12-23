@@ -7,6 +7,7 @@ pub const LV999: usize = 1;
 pub const YUGIOH: usize = 2;
 pub const RASENGAN: usize = 3;
 pub const SPECTRUM: usize = 7;
+pub const MELODY: usize = 10;
 const DRAGON: usize = 4;
 const HOLE: usize = 5;
 const CRACK: usize = 6;
@@ -14,7 +15,7 @@ const STORM: usize = 8;
 const SAKURA: usize = 9;
 
 /// Nama dan warna aksen.
-pub const LIST: [(&str, [u8; 3]); 10] = [
+pub const LIST: [(&str, [u8; 3]); 11] = [
     ("Aeon Aha", [224, 32, 44]),
     ("LV.999", [212, 92, 255]),
     ("Yu-Gi-Oh!", [201, 166, 107]),
@@ -25,6 +26,7 @@ pub const LIST: [(&str, [u8; 3]); 10] = [
     ("Circular Audio Spectrum", [0, 230, 200]),
     ("Petir", [120, 200, 255]),
     ("Badai Sakura", [255, 150, 190]),
+    ("Melodi Bintang", [255, 205, 110]),
 ];
 
 type P = (f32, f32);

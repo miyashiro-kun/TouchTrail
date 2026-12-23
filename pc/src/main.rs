@@ -4,7 +4,9 @@ mod config;
 mod input;
 mod lv999;
 mod mask;
+mod melody;
 mod menu;
+mod piano;
 mod rasengan;
 mod spectrum;
 mod trails;
@@ -134,6 +136,7 @@ fn main() {
         let mut cards = ygo::Ygo::new(scale, seed);
         let mut wings = lv999::Lv999::new(scale, seed);
         let mut spec = spectrum::Spectrum::new(scale);
+        let mut melody = melody::Melody::new(scale, seed);
         let mut kind = load();
         let mut settings = config::load(settings_path().as_deref());
         let mut size = 1.0; // ukuran yang sedang diterapkan
@@ -168,6 +171,7 @@ fn main() {
                 ball.set_scale(d);
                 spec.set_scale(d);
                 wings.set_scale(d);
+                melody.set_scale(d);
             }
             // panjang memperlambat waktu efek; fade hanya berlaku setelah tombol dilepas
             let t = dt / (cfg.length * if was_down && !blocked { 1.0 } else { cfg.fade });
@@ -177,6 +181,7 @@ fn main() {
             ball.update(t);
             spec.update(t);
             wings.update(t, dt);
+            melody.update(t, dt);
 
             // game sering menaruh jendelanya di atas overlay, jadi naikkan lagi secara berkala
             if (visible || showing) && raised.elapsed() >= Duration::from_millis(250) {
@@ -272,11 +277,13 @@ fn main() {
                 ball.clear();
                 spec.clear();
                 wings.clear();
+                melody.clear();
             } else if kind == trails::YUGIOH && !showing {
                 cards.prepare();
             }
             // audio dibuka setelah menu ditutup, supaya scroll menu tidak tersendat
             if !showing { spec.listen(enabled && kind == trails::SPECTRUM, dt); }
+            melody.listen(enabled && kind == trails::MELODY);
             if has_cursor {
                 let is_down = down(VK_LBUTTON);
                 if is_down && !was_down { blocked = ui::on_slider(p); }
@@ -288,13 +295,14 @@ fn main() {
                         trails::YUGIOH => cards.drag(x, y, !was_down),
                         trails::RASENGAN => ball.drag(x, y, !was_down),
                         trails::SPECTRUM => spec.drag(x, y, !was_down),
+                        trails::MELODY => melody.drag(x, y, !was_down),
                         _ => fx.drag(kind, x, y, !was_down),
                     }
                 }
                 was_down = is_down;
             }
 
-            match bounds(&masks, fx.points().chain(cards.points()).chain(ball.points()).chain(spec.points()).chain(wings.points()), 70.0 * scale * size) {
+            match bounds(&masks, fx.points().chain(cards.points()).chain(ball.points()).chain(spec.points()).chain(wings.points()).chain(melody.points()), 70.0 * scale * size) {
                 Some((x, y, w, h)) => {
                     if let Some(mut pm) = Pixmap::new(w, h) {
                         masks.draw(&mut pm, x as f32, y as f32);
@@ -303,6 +311,7 @@ fn main() {
                         ball.draw(&mut pm, x as f32, y as f32);
                         spec.draw(&mut pm, x as f32, y as f32);
                         wings.draw(&mut pm, x as f32, y as f32);
+                        melody.draw(&mut pm, x as f32, y as f32);
                         present(hwnd, &pm, x, y);
                         if !visible {
                             ShowWindow(hwnd, SW_SHOWNOACTIVATE);

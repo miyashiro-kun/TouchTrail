@@ -1,0 +1,432 @@
+//! Melodi Bintang.
+//! Klik: not emas, kilauan, dan bunyi piano.
+//! Tahan/geser: tongkat di kursor, lalu spiral tangga nada tumbuh dari belakangnya.
+//! Saat digeser, bulu putih dan not ungu berjatuhan.
+use crate::{mask::{solid, Rng}, piano::Piano};
+use std::f32::consts::{PI, TAU};
+use tiny_skia::*;
+
+type P = (f32, f32);
+type Rgb = [u8; 3];
+
+const HOLD_MS: f32 = 220.0;
+const FADE_MS: f32 = 450.0;
+// spiral
+const SPIRAL_DELAY: f32 = 500.0; // jeda setelah tongkat muncul
+const SPIRAL_GROW: f32 = 1400.0;
+const INNER: f32 = 34.0; // jari-jari awal, tersembunyi di balik tongkat
+const OUTER: f32 = 250.0;
+const TURNS: f32 = 2.5;
+const CHUNKS: usize = 30; // potongan warna gradasi
+const STEPS: usize = 8; // titik per potongan
+const SPIRAL_NOTES: usize = 26;
+// partikel
+const POP_MS: f32 = 900.0;
+const FEATHER_MS: f32 = 1600.0;
+const DROP_MS: f32 = 1300.0;
+const SPARK_MS: f32 = 650.0;
+const MAX_PARTS: usize = 160;
+
+const PURPLE: Rgb = [170, 80, 255];
+const GOLD: Rgb = [255, 200, 72];
+const WHITE: Rgb = [255, 255, 255];
+/// Tangga nada pentatonik C, jadi urutan acak tetap enak didengar.
+const SCALE: [f32; 10] = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25, 587.33, 659.25, 783.99, 880.0];
+
+#[derive(Clone, Copy)]
+enum Kind { Gold, Feather, Note, Spark }
+
+struct Part { kind: Kind, p: P, v: P, size: f32, phase: f32, shape: usize, born: f32 }
+
+fn life(kind: Kind) -> f32 {
+    match kind { Kind::Gold => POP_MS, Kind::Feather => FEATHER_MS, Kind::Note => DROP_MS, Kind::Spark => SPARK_MS }
+}
+
+/// Posisi partikel pada umur `t` milidetik.
+fn position(q: &Part, t: f32, d: f32) -> P {
+    let (x, y) = (q.p.0 + q.v.0 * t, q.p.1 + q.v.1 * t);
+    match q.kind {
+        // bulu jatuh pelan sambil berayun
+        Kind::Feather => (x + (t / 260.0 + q.phase).sin() * 16.0 * d, y + 0.000035 * d * t * t),
+        Kind::Note => (x + (t / 200.0 + q.phase).sin() * 7.0 * d, y + 0.000025 * d * t * t),
+        Kind::Gold => (x, y + 0.000045 * d * t * t),
+        Kind::Spark => (x, y + 0.00002 * d * t * t),
+    }
+}
+
+pub struct Melody {
+    d: f32,
+    rng: Rng,
+    now: f32,  // milidetik, ikut pengaturan panjang dan fade
+    real: f32, // milidetik asli, untuk membedakan klik dan tahan
+    staff: Pixmap,
+    notes: [Vec<Path>; 3],
+    feather: Vec<Path>, // [bilah, tulang]
+    star: Vec<Path>,
+    piano: Piano,
+    pressed: bool,
+    holding: bool,
+    moved: bool,
+    down_at: f32,
+    start: P,
+    head: Option<P>,
+    shown_at: Option<f32>,
+    released_at: Option<f32>,
+    dropped: P, // tempat bulu terakhir dijatuhkan
+    parts: Vec<Part>,
+}
+
+fn load() -> Pixmap {
+    let img = image::load_from_memory(include_bytes!("../assets/melodi_staff.png"))
+        .expect("png tongkat rusak").to_rgba8();
+    let mut pm = Pixmap::new(img.width(), img.height()).expect("ukuran png tongkat salah");
+    for (d, s) in pm.data_mut().chunks_exact_mut(4).zip(img.pixels()) {
+        let a = s[3] as u32;
+        for i in 0..3 { d[i] = ((s[i] as u32 * a + 127) / 255) as u8; } // premultiplied
+        d[3] = s[3];
+    }
+    pm
+}
+
+/// Kepala not: oval miring.
+fn head(x: f32, y: f32) -> Option<Path> {
+    PathBuilder::from_oval(Rect::from_xywh(-1.25, -0.9, 2.5, 1.8)?)?
+        .transform(Transform::from_rotate(-22.0).post_translate(x, y))
+}
+
+fn bar(x: f32, y: f32, w: f32, h: f32) -> Option<Path> {
+    Some(PathBuilder::from_rect(Rect::from_xywh(x, y, w, h)?))
+}
+
+fn shape(points: &[P]) -> Option<Path> {
+    let mut pb = PathBuilder::new();
+    for (i, p) in points.iter().enumerate() {
+        if i == 0 { pb.move_to(p.0, p.1) } else { pb.line_to(p.0, p.1) }
+    }
+    pb.close();
+    pb.finish()
+}
+
+/// Tiga bentuk not: seperempat, seperdelapan, dan sepasang berbalok. Satuan: kepala = 1.
+fn note_shapes() -> [Vec<Path>; 3] {
+    let stem = |x: f32| bar(x, -5.0, 0.4, 5.0);
+    let quarter = [head(0.0, 0.0), stem(0.8)];
+    let flag = shape(&[(1.0, -5.0), (2.0, -3.8), (3.0, -2.8), (2.7, -1.4), (2.4, -2.8), (1.2, -3.6)]);
+    let eighth = [head(0.0, 0.0), stem(0.8), flag];
+    let beam = shape(&[(-1.2, -5.0), (3.2, -5.6), (3.2, -4.5), (-1.2, -3.9)]);
+    let pair = [head(-2.0, 0.2), head(2.0, -0.4), bar(-1.2, -4.6, 0.4, 4.8), bar(2.8, -5.2, 0.4, 4.8), beam];
+    [
+        quarter.into_iter().flatten().collect(),
+        eighth.into_iter().flatten().collect(),
+        pair.into_iter().flatten().collect(),
+    ]
+}
+
+/// Bulu sepanjang 2 satuan, pangkal di bawah.
+fn feather_shapes() -> Vec<Path> {
+    let mut pb = PathBuilder::new();
+    pb.move_to(0.0, -1.0);
+    pb.quad_to(0.55, -0.6, 0.40, 0.05);
+    pb.line_to(0.22, 0.02); // celah bulu
+    pb.quad_to(0.38, 0.35, 0.08, 0.72);
+    pb.line_to(-0.06, 0.70);
+    pb.quad_to(-0.40, 0.45, -0.34, 0.12);
+    pb.line_to(-0.20, 0.10);
+    pb.quad_to(-0.50, -0.45, 0.0, -1.0);
+    pb.close();
+    let vane = pb.finish();
+    let mut pb = PathBuilder::new();
+    pb.move_to(0.02, -0.8);
+    pb.quad_to(0.07, 0.2, -0.06, 1.0);
+    [vane, pb.finish()].into_iter().flatten().collect()
+}
+
+/// Kilau empat sudut.
+fn star_shape() -> Vec<Path> {
+    let k = 0.16;
+    shape(&[(0.0, -1.0), (k, -k), (1.0, 0.0), (k, k), (0.0, 1.0), (-k, k), (-1.0, 0.0), (-k, -k)])
+        .into_iter().collect()
+}
+
+fn mix(a: Rgb, b: Rgb, f: f32) -> Rgb {
+    [0, 1, 2].map(|i| (a[i] as f32 * (1.0 - f) + b[i] as f32 * f) as u8)
+}
+
+fn paint(c: Rgb, a: f32) -> Paint<'static> { solid(c[0], c[1], c[2], a) }
+
+/// Gambar bentuk dengan dua lapis pendar. `size` = piksel per satuan bentuk.
+fn glowing(pm: &mut Pixmap, paths: &[Path], (x, y): P, size: f32, rot: f32, c: Rgb, alpha: f32, d: f32) {
+    if size <= 0.05 || alpha <= 0.01 { return; }
+    let ts = Transform::from_scale(size, size).post_concat(Transform::from_rotate(rot)).post_translate(x, y);
+    for (width, a) in [(7.0, 0.14), (3.0, 0.32)] {
+        // lebar garis ikut diskalakan, jadi dibagi ukuran
+        let stroke = Stroke { width: width * d / size, line_join: LineJoin::Round, ..Default::default() };
+        let glow = paint(c, a * alpha);
+        for path in paths { pm.stroke_path(path, &glow, &stroke, ts, None); }
+    }
+    let core = paint(mix(c, WHITE, 0.45), alpha);
+    for path in paths { pm.fill_path(path, &core, FillRule::Winding, ts, None); }
+}
+
+/// Titik spiral: u 0..1 dari dalam ke luar, `offset` = geser menjauhi pusat.
+fn spiral((cx, cy): P, u: f32, spin: f32, offset: f32, d: f32) -> P {
+    let r = INNER * d * (OUTER / INNER).powf(u) + offset;
+    let a = u * TURNS * TAU + spin;
+    (cx + r * a.cos(), cy + r * a.sin())
+}
+
+/// Jarak antar garis paranada, melebar ke luar.
+fn line_gap(u: f32, d: f32) -> f32 { (INNER * (OUTER / INNER).powf(u) * 0.036).max(1.8) * d }
+
+/// Skala tongkat saat muncul (sedikit memantul).
+fn pop_in(age: f32) -> f32 {
+    let k = (age / 240.0).clamp(0.0, 1.0);
+    1.0 + 2.2 * (k - 1.0).powi(3) + 1.2 * (k - 1.0).powi(2)
+}
+
+impl Melody {
+    pub fn new(d: f32, seed: u32) -> Self {
+        Melody {
+            d, rng: Rng(seed | 1), now: 0.0, real: 0.0, staff: load(),
+            notes: note_shapes(), feather: feather_shapes(), star: star_shape(), piano: Piano::default(),
+            pressed: false, holding: false, moved: false, down_at: 0.0, start: (0.0, 0.0),
+            head: None, shown_at: None, released_at: None, dropped: (0.0, 0.0), parts: vec![],
+        }
+    }
+
+    pub fn set_scale(&mut self, d: f32) { self.d = d; }
+
+    /// Lepas perangkat suara bila trail lain yang dipilih.
+    pub fn listen(&mut self, on: bool) {
+        if !on { self.piano.close(); }
+    }
+
+    pub fn clear(&mut self) {
+        (self.pressed, self.holding) = (false, false);
+        (self.head, self.shown_at, self.released_at) = (None, None, None);
+        self.parts.clear();
+    }
+
+    /// Dipanggil selama tombol kiri ditahan; first = baru ditekan.
+    pub fn drag(&mut self, x: f32, y: f32, first: bool) {
+        self.pressed = true;
+        if first || !self.holding {
+            (self.down_at, self.start) = (self.real, (x, y));
+            (self.moved, self.holding) = (false, true);
+            (self.shown_at, self.released_at) = (None, None);
+            self.piano.ready();
+        } else if (x - self.start.0).hypot(y - self.start.1) > 14.0 * self.d {
+            self.moved = true;
+        }
+        self.head = Some((x, y));
+    }
+
+    pub fn update(&mut self, dt: f32, real_dt: f32) {
+        self.now += dt * 1000.0;
+        self.real += real_dt * 1000.0;
+        let now = self.now;
+        let held = std::mem::take(&mut self.pressed);
+        if self.holding && !held {
+            self.holding = false;
+            if !self.moved && self.shown_at.is_none() && self.real - self.down_at < HOLD_MS {
+                self.tap(self.start);
+                self.head = None;
+            } else {
+                self.released_at = Some(now);
+            }
+        }
+        self.parts.retain(|q| now - q.born < life(q.kind));
+        if self.released_at.is_some_and(|t| now - t >= FADE_MS) {
+            (self.head, self.shown_at, self.released_at) = (None, None, None);
+        }
+
+        let Some(head) = self.head else { return };
+        if self.shown_at.is_none() {
+            if !self.holding || (!self.moved && self.real - self.down_at < HOLD_MS) { return; }
+            self.shown_at = Some(now);
+            self.dropped = self.start;
+        }
+        if self.holding && (head.0 - self.dropped.0).hypot(head.1 - self.dropped.1) > 24.0 * self.d {
+            self.dropped = head;
+            self.shed(head);
+        }
+    }
+
+    fn add(&mut self, kind: Kind, p: P, v: P, size: f32) {
+        if self.parts.len() >= MAX_PARTS { self.parts.remove(0); }
+        let phase = self.rng.r(0.0, TAU);
+        let shape = ((self.rng.f() * 3.0) as usize).min(2);
+        self.parts.push(Part { kind, p, v, size, phase, shape, born: self.now });
+    }
+
+    /// Kilauan yang menyebar dari sekitar `p`.
+    fn sparks(&mut self, p: P, count: usize, spread: f32) {
+        let d = self.d;
+        for _ in 0..count {
+            let (a, r) = (self.rng.r(0.0, TAU), self.rng.r(0.2, 1.0) * spread * d);
+            let at = (p.0 + a.cos() * r, p.1 + a.sin() * r);
+            let v = (a.cos() * 0.03 * d, a.sin() * 0.03 * d);
+            let size = self.rng.r(3.0, 8.0) * d;
+            self.add(Kind::Spark, at, v, size);
+        }
+    }
+
+    /// Jatuhkan bulu (kadang juga not ungu) di dekat kursor.
+    fn shed(&mut self, (x, y): P) {
+        let d = self.d;
+        let at = (x + self.rng.r(-45.0, 45.0) * d, y + self.rng.r(-20.0, 40.0) * d);
+        let v = (self.rng.r(-0.04, 0.04) * d, self.rng.r(0.01, 0.05) * d);
+        let size = self.rng.r(14.0, 24.0) * d;
+        self.add(Kind::Feather, at, v, size);
+        self.sparks(at, 2, 26.0);
+        if self.rng.f() < 0.45 {
+            let at = (x + self.rng.r(-55.0, 55.0) * d, y + self.rng.r(-30.0, 30.0) * d);
+            let v = (self.rng.r(-0.05, 0.05) * d, self.rng.r(-0.06, 0.01) * d);
+            let size = self.rng.r(3.5, 5.0) * d;
+            self.add(Kind::Note, at, v, size);
+        }
+    }
+
+    fn tap(&mut self, (x, y): P) {
+        let d = self.d;
+        let freq = SCALE[((self.rng.f() * SCALE.len() as f32) as usize).min(SCALE.len() - 1)];
+        self.piano.play(freq);
+        let count = 2 + (self.rng.f() * 3.0) as usize;
+        for i in 0..count {
+            let spread = i as f32 - (count - 1) as f32 / 2.0;
+            let at = (x + spread * 14.0 * d, y - 6.0 * d);
+            let v = (spread * 0.05 * d, -self.rng.r(0.08, 0.16) * d);
+            let size = self.rng.r(4.5, 6.5) * d;
+            self.add(Kind::Gold, at, v, size);
+        }
+        self.sparks((x, y), 12, 44.0);
+    }
+
+    /// Titik-titik yang membatasi area gambar.
+    pub fn points(&self) -> impl Iterator<Item = P> + '_ {
+        let (d, now) = (self.d, self.now);
+        let reach = (OUTER + 30.0) * d;
+        let wand = self.shown_at.and(self.head).into_iter()
+            .flat_map(move |p| [(p.0 - reach, p.1 - reach), (p.0 + reach, p.1 + reach)]);
+        let parts = self.parts.iter().map(move |q| position(q, now - q.born, d));
+        wand.chain(parts)
+    }
+
+    pub fn draw(&self, pm: &mut Pixmap, ox: f32, oy: f32) {
+        if let (Some(head), Some(shown)) = (self.head, self.shown_at) {
+            let fade = self.released_at.map_or(1.0, |t| (1.0 - (self.now - t) / FADE_MS).clamp(0.0, 1.0));
+            let at = (head.0 - ox, head.1 - oy);
+            let age = self.now - shown;
+            self.draw_spiral(pm, at, age - SPIRAL_DELAY, fade);
+            self.draw_staff(pm, at, age, fade); // di depan, spiral keluar dari baliknya
+        }
+        self.draw_parts(pm, ox, oy);
+    }
+
+    fn draw_spiral(&self, pm: &mut Pixmap, c: P, age: f32, fade: f32) {
+        if age <= 0.0 || fade <= 0.0 { return; }
+        let (d, now) = (self.d, self.now);
+        let k = (age / SPIRAL_GROW).clamp(0.0, 1.0);
+        let grown = 1.0 - (1.0 - k).powi(3);
+        let spin = -now / 2600.0;
+        let id = Transform::identity();
+
+        // lima garis paranada, dipotong-potong supaya warnanya bergradasi ungu -> emas
+        for n in 0..CHUNKS {
+            let from = n as f32 / CHUNKS as f32;
+            if from >= grown { break; }
+            let to = ((n + 1) as f32 / CHUNKS as f32).min(grown);
+            let mut pb = PathBuilder::new();
+            for line in -2..=2 {
+                for s in 0..=STEPS {
+                    let u = from + (to - from) * s as f32 / STEPS as f32;
+                    let p = spiral(c, u, spin, line as f32 * line_gap(u, d), d);
+                    if s == 0 { pb.move_to(p.0, p.1) } else { pb.line_to(p.0, p.1) }
+                }
+            }
+            let Some(path) = pb.finish() else { continue };
+            let color = mix(PURPLE, GOLD, from);
+            let alpha = fade * (1.0 - ((from - 0.85) / 0.15).max(0.0) * 0.6); // ujung memudar
+            let stroke = |width: f32| Stroke { width: width * d, ..Default::default() };
+            pm.stroke_path(&path, &paint(color, 0.20 * alpha), &stroke(4.5), id, None); // pendar
+            pm.stroke_path(&path, &paint(mix(color, WHITE, 0.25), 0.9 * alpha), &stroke(1.1), id, None);
+        }
+
+        // not mengalir ke luar sambil naik turun di paranada
+        for i in 0..SPIRAL_NOTES {
+            let u = (i as f32 / SPIRAL_NOTES as f32 + now / 22000.0).fract();
+            if u > grown { continue; }
+            let gap = line_gap(u, d);
+            let bob = (now / 190.0 + i as f32 * 1.9).sin() * gap * 1.8;
+            let p = spiral(c, u, spin, bob, d);
+            // not berdiri tegak lurus terhadap garis
+            let rot = (u * TURNS * TAU + spin).to_degrees();
+            let edge = (u / 0.06).min((1.0 - u) / 0.08).clamp(0.0, 1.0);
+            glowing(pm, &self.notes[i % 3], p, gap * 0.95, rot, mix(PURPLE, GOLD, u), fade * edge, d);
+        }
+    }
+
+    fn draw_staff(&self, pm: &mut Pixmap, (x, y): P, age: f32, fade: f32) {
+        let d = self.d;
+        let alpha = fade * (age / 120.0).clamp(0.0, 1.0);
+        let scale = pop_in(age) * 140.0 * d / self.staff.width() as f32;
+        if alpha <= 0.0 || scale <= 0.0 { return; }
+        let float = (self.now / 420.0).sin() * 3.0 * d;
+
+        // pendar lembut di belakang tongkat
+        let r = 90.0 * d;
+        let at = Point::from_xy(x, y + float);
+        let stop = |p: f32, a: f32| GradientStop::new(p, Color::from_rgba8(200, 150, 255, (a * alpha) as u8));
+        if let (Some(shader), Some(disc)) = (
+            RadialGradient::new(at, at, r, vec![stop(0.0, 170.0), stop(0.5, 80.0), stop(1.0, 0.0)], SpreadMode::Pad, Transform::identity()),
+            PathBuilder::from_circle(at.x, at.y, r),
+        ) {
+            let glow = Paint { shader, anti_alias: true, ..Default::default() };
+            pm.fill_path(&disc, &glow, FillRule::Winding, Transform::identity(), None);
+        }
+
+        let (w, h) = (self.staff.width() as f32 * scale, self.staff.height() as f32 * scale);
+        let ts = Transform::from_scale(scale, scale).post_translate(x - w / 2.0, y - h / 2.0 + float);
+        let p = PixmapPaint { opacity: alpha, quality: FilterQuality::Bilinear, ..Default::default() };
+        pm.draw_pixmap(0, 0, self.staff.as_ref(), &p, ts, None);
+    }
+
+    fn draw_parts(&self, pm: &mut Pixmap, ox: f32, oy: f32) {
+        let d = self.d;
+        for q in &self.parts {
+            let t = self.now - q.born;
+            let k = (t / life(q.kind)).clamp(0.0, 1.0);
+            let (x, y) = position(q, t, d);
+            let p = (x - ox, y - oy);
+            let fade = 1.0 - k * k * k;
+            match q.kind {
+                Kind::Gold => {
+                    let size = q.size * pop_in(t * 1.5);
+                    let tilt = (t / 180.0 + q.phase).sin() * 14.0;
+                    glowing(pm, &self.notes[q.shape], p, size, tilt, GOLD, fade, d);
+                }
+                Kind::Note => {
+                    let tilt = (t / 220.0 + q.phase).sin() * 16.0;
+                    glowing(pm, &self.notes[q.shape], p, q.size, tilt, PURPLE, fade, d);
+                }
+                Kind::Feather => {
+                    let swing = (t / 260.0 + q.phase).cos() * 45.0 + if q.phase > PI { 40.0 } else { -40.0 };
+                    let alpha = fade * (t / 100.0).min(1.0);
+                    if let Some((vane, spine)) = self.feather.split_first() {
+                        glowing(pm, std::slice::from_ref(vane), p, q.size, swing, [225, 230, 255], alpha, d);
+                        let ts = Transform::from_scale(q.size, q.size)
+                            .post_concat(Transform::from_rotate(swing))
+                            .post_translate(p.0, p.1);
+                        let stroke = Stroke { width: 1.2 * d / q.size, ..Default::default() };
+                        for path in spine { pm.stroke_path(path, &paint([170, 165, 215], alpha), &stroke, ts, None); }
+                    }
+                }
+                Kind::Spark => {
+                    let twinkle = (t / 55.0 + q.phase).sin().abs();
+                    let color = if q.shape == 0 { [255, 225, 140] } else { [235, 225, 255] };
+                    glowing(pm, &self.star, p, q.size * (0.35 + 0.65 * twinkle), 0.0, color, fade, d);
+                }
+            }
+        }
+    }
+}
