@@ -39,8 +39,13 @@ const PURPLE: Rgb = [170, 80, 255];
 const GOLD: Rgb = [255, 200, 72];
 const WHITE: Rgb = [255, 255, 255];
 const HALO: Rgb = [228, 224, 255]; // pendar putih kebiruan
-/// Nada tiap klik, berurutan lalu diulang: B4, G#4, F#4, E4, F#4, G#4.
-const TUNE: [f32; 6] = [493.88, 415.30, 369.99, 329.63, 369.99, 415.30];
+/// Nada tiap klik, berurutan lalu diulang: melodi tangan kanan dari dua potongan partitur.
+const TUNE: [f32; 28] = [
+    659.25, 659.25, 659.25, 523.25, 659.25, 698.46, 698.46, 659.25, // E5 E5 E5 C5 E5 F5 F5 E5
+    659.25, 659.25, 659.25, 523.25, 523.25, 659.25, 659.25, 493.88, // E5 E5 E5 C5 C5 E5 E5 B4
+    659.25, 659.25, 659.25, 659.25, 698.46, 783.99, 659.25, // E5 E5 E5 E5 F5 G5 E5
+    987.77, 880.00, 783.99, 659.25, 698.46, // B5 A5 G5 E5 F5
+];
 
 #[derive(Clone, Copy)]
 enum Kind { Gold, Feather, Note, Spark }
