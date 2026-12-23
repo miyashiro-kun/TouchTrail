@@ -9,6 +9,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
+import android.os.Handler
+import android.os.Looper
+import java.util.concurrent.Executors
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
@@ -28,6 +31,8 @@ class TrailService : Service() {
         const val ACTION_RELOAD = "com.ian.touchtrail.RELOAD"
         private const val CHANNEL = "taptrail"
         private const val NOTIF_ID = 1
+        private const val OPACITY_KEY = "maximum_obscuring_opacity_for_touch"
+        private val opacityThread = Executors.newSingleThreadExecutor()
 
         @Volatile var running = false
         @Volatile var status = "Mati"
@@ -83,13 +88,14 @@ class TrailService : Service() {
         reader?.stop(); reader = null
         view?.let { try { wm.removeView(it) } catch (_: Throwable) { } }
         view = null
+        setSolid(false)
         if (Prefs.restoreTaps(this)) setSystemTaps(on = true, onlyIfWeDisabled = true)
         super.onDestroy()
     }
 
     // ───── overlay ─────
 
-    private fun addOverlay(): Boolean {
+    private fun overlayParams(): WindowManager.LayoutParams {
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -105,6 +111,11 @@ class TrailService : Service() {
         lp.title = "TouchTrail"
         if (Build.VERSION.SDK_INT >= 30) lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         else if (Build.VERSION.SDK_INT >= 28) lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        return lp
+    }
+
+    private fun addOverlay(): Boolean {
+        val lp = overlayParams()
         val v = TrailCanvasView(this)
         return try { wm.addView(v, lp); view = v; true } catch (t: Throwable) {
             status = "Gagal membuat overlay: ${t.message}"; false
@@ -115,6 +126,41 @@ class TrailService : Service() {
         view?.setActive(this)
         PaimonAssets.soundOn = Prefs.sound(this)
         setSystemTaps(on = !Prefs.hideTaps(this), onlyIfWeDisabled = true)
+        setSolid(Prefs.solid(this))
+    }
+
+    // ───── trail pekat penuh ─────
+
+    /** Ubah batas opasitas sistem, lalu pasang ulang overlay supaya batas baru dipakai. */
+    private fun setSolid(on: Boolean) {
+        if (Build.VERSION.SDK_INT < 31) return
+        val app = applicationContext
+        opacityThread.execute {
+            try {
+                val saved = Prefs.opacityOrig(app)
+                if (on) {
+                    val now = Privileged.run("settings get global $OPACITY_KEY")?.trim()
+                    if (now.isNullOrEmpty() || now.toFloatOrNull() == 1f) return@execute
+                    if (saved == null) Prefs.setOpacityOrig(app, now)
+                    Privileged.run("settings put global $OPACITY_KEY 1.0")
+                } else {
+                    if (saved == null) return@execute
+                    val cmd = if (saved.toFloatOrNull() == null) "settings delete global $OPACITY_KEY"
+                        else "settings put global $OPACITY_KEY ${saved.toFloat()}"
+                    if (Privileged.run(cmd) == null) return@execute
+                    Prefs.setOpacityOrig(app, null)
+                }
+                Handler(Looper.getMainLooper()).postDelayed({ readdOverlay() }, 300L)
+            } catch (_: Throwable) { }
+        }
+    }
+
+    private fun readdOverlay() {
+        val v = view ?: return
+        try {
+            wm.removeViewImmediate(v)
+            wm.addView(v, overlayParams())
+        } catch (t: Throwable) { status = "Gagal memasang ulang overlay: ${t.message}" }
     }
 
     // ───── lingkaran Show taps bawaan ─────

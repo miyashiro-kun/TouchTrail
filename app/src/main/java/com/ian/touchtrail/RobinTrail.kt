@@ -33,10 +33,9 @@ private object RobinPiano {
     private const val F5 = 698.46f
     private const val G5 = 783.99f
     private val tune = floatArrayOf(
-        E5, E5, E5, C5, E5, F5, F5, E5,
-        E5, E5, E5, C5, C5, E5, E5, 493.88f,
-        E5, E5, E5, E5, F5, G5, E5,
-        987.77f, 880f, G5, E5, F5)
+        E5, E5, E5, C5, E5, F5, F5, E5, C5,
+        E5, E5, E5, E5, C5, E5, E5, 493.88f,
+        E5, E5, C5, E5, F5, F5, E5, 987.77f, 880f, G5, F5)
     private var step = 0
     private val tracks = HashMap<Float, AudioTrack>() // hanya disentuh di thread suara
     private val handler by lazy { Handler(HandlerThread("robin-piano").apply { start() }.looper) }

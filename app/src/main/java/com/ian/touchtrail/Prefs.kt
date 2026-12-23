@@ -36,6 +36,14 @@ object Prefs {
     fun restoreTaps(c: Context) = sp(c).getBoolean("restore_taps", true)
     fun setRestoreTaps(c: Context, v: Boolean) { sp(c).edit().putBoolean("restore_taps", v).apply() }
 
+    /** Trail pekat penuh: longgarkan batas opasitas overlay Android 12+. Bawaan mati. */
+    fun solid(c: Context) = sp(c).getBoolean("solid", false)
+    fun setSolid(c: Context, v: Boolean) { sp(c).edit().putBoolean("solid", v).apply() }
+
+    /** Nilai sistem sebelum kami ubah ("null" = belum diset); null = tidak sedang kami ubah. */
+    fun opacityOrig(c: Context): String? = sp(c).getString("opacity_orig", null)
+    fun setOpacityOrig(c: Context, v: String?) { sp(c).edit().putString("opacity_orig", v).apply() }
+
     /** Suara \"ehe\" milik Paimon Trail. Bawaan mati karena akan berbunyi di semua aplikasi. */
     fun sound(c: Context) = sp(c).getBoolean("sound", false)
     fun setSound(c: Context, v: Boolean) { sp(c).edit().putBoolean("sound", v).apply() }

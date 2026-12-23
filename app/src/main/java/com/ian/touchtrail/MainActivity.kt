@@ -721,6 +721,7 @@ class MainActivity : AppCompatActivity() {
         }, lp())
         toggle(L.t("Sembunyikan Show taps bawaan"), R.drawable.ic_hide, Prefs.hideTaps(this)) { Prefs.setHideTaps(this, it) }
         toggle(L.t("Pulihkan Show taps saat mati"), R.drawable.ic_restore, Prefs.restoreTaps(this)) { Prefs.setRestoreTaps(this, it) }
+        toggle(L.t("Trail pekat penuh"), R.drawable.ic_trail, Prefs.solid(this)) { Prefs.setSolid(this, it) }
         toggle(L.t("Suara \"ehe\" (Paimon)"), R.drawable.ic_sound, Prefs.sound(this)) { Prefs.setSound(this, it) }
 
         // tidak memakai toggle() karena perlu meminta izin dulu
@@ -895,7 +896,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun usbAdb() {
         MaterialAlertDialogBuilder(this).setTitle("USB (adb tcpip)")
-            .setMessage(L.t("Sambungkan HP ke PC lewat USB (USB debugging aktif), lalu jalankan di PC:\n\nadb tcpip 5555\n\nSetelah itu tekan Sambungkan dan izinkan dialog debugging di HP (centang \"Selalu izinkan\"). Mode ini tidak memakai Wireless debugging, jadi tidak ada notifikasi wireless. Perlu diulang setelah HP restart."))
+            .setMessage(L.t("Cara pakai:\n\n1. Di HP: buka Tentang ponsel, ketuk Nomor build 7x, lalu di Opsi Developer aktifkan USB debugging.\n2. Di PC: unduh Android SDK Platform-Tools dari developer.android.com, lalu ekstrak.\n3. Sambungkan HP ke PC dengan kabel data.\n4. Buka terminal/CMD di folder platform-tools, ketik:\n\nadb devices\n\nIzinkan dialog debugging di HP. Di Linux/macOS pakai ./adb\n\n5. Lalu ketik:\n\nadb tcpip 5555\n\n6. Tekan Sambungkan di bawah, lalu izinkan dialog debugging (centang \"Selalu izinkan\"). Kabel boleh dicabut.\n\n7. Opsional, supaya trail pekat penuh (Android 12+):\n\nadb shell settings put global maximum_obscuring_opacity_for_touch 1.0\n\nMatikan lalu nyalakan lagi trail. Nilai ini tetap tersimpan dan melonggarkan perlindungan overlay untuk semua aplikasi. Untuk mengembalikan:\n\nadb shell settings delete global maximum_obscuring_opacity_for_touch\n\nCatatan: ulangi langkah 3-6 setelah HP restart. Port 5555 tetap terbuka di jaringan sampai HP restart atau Anda menjalankan \"adb usb\", jadi hindari Wi-Fi umum."))
             .setPositiveButton(L.t("Sambungkan")) { _, _ ->
                 toast(L.t("Menghubungkan…"))
                 Thread {
