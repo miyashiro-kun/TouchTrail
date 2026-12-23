@@ -26,7 +26,7 @@ pub const LIST: [(&str, [u8; 3]); 11] = [
     ("Circular Audio Spectrum", [0, 230, 200]),
     ("Petir", [120, 200, 255]),
     ("Badai Sakura", [255, 150, 190]),
-    ("Melodi Bintang", [255, 205, 110]),
+    ("Robin", [255, 205, 110]),
 ];
 
 type P = (f32, f32);

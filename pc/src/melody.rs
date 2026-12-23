@@ -1,4 +1,4 @@
-//! Melodi Bintang.
+//! Robin.
 //! Klik: not emas, kilauan, dan bunyi piano.
 //! Tahan/geser: tongkat di kursor, lalu spiral tangga nada tumbuh dari belakangnya.
 //! Saat digeser, bulu putih dan not ungu berjatuhan.
