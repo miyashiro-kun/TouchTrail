@@ -23,6 +23,12 @@ object RobinAssets {
     val body by lazy { load(R.drawable.robin_body) }
     val wingL by lazy { load(R.drawable.robin_wing_l) }
     val wingR by lazy { load(R.drawable.robin_wing_r) }
+    // lambang ketukan: semua lapisan 512x512 dan saling menumpuk
+    val tapBase by lazy { load(R.drawable.robin_tap_base) }
+    val chainL by lazy { load(R.drawable.robin_tap_chain_l) }
+    val chainR by lazy { load(R.drawable.robin_tap_chain_r) }
+    val starR by lazy { load(R.drawable.robin_tap_star_r) }
+    val starS by lazy { load(R.drawable.robin_tap_star_s) }
 }
 
 /** Piano sintetis; nada tiap ketukan berurutan, sama dengan versi PC. */
@@ -117,6 +123,8 @@ class RobinTrail(d: Float) : Trail(d) {
     override fun onEnd() {
         if (holding && !moved && shownAt < 0L && SystemClock.uptimeMillis() - downAt < HOLD_MS) {
             tapped = true
+            parts.removeAll { it.kind == EMBLEM } // satu lambang saja saat diketuk beruntun
+            add(EMBLEM, downX, downY, 0f, 0f, 190f * u)
             val count = 2 + (rnd() * 3).toInt()
             for (i in 0 until count) {
                 val side = i - (count - 1) / 2f
@@ -304,18 +312,63 @@ class RobinTrail(d: Float) : Trail(d) {
         glowing(c, p, px, py, size, 0f, color, alpha)
     }
 
+    /** Lambang ketukan: diam di tempat; hanya rantai dan bintang gantungnya yang bergoyang. */
+    private fun emblem(c: Canvas, px: Float, py: Float, size: Float, t: Float) {
+        val alpha = min(t / 80f, (EMBLEM_MS - t) / 350f).coerceIn(0f, 1f)
+        val s = popIn(t) * size / 512f
+        if (alpha <= 0f || s <= 0f) return
+        c.save()
+        c.translate(px - 271f * s, py - 246f * s) // (271, 246) = pusat lingkaran pada gambar
+        c.scale(s, s)
+        c.saveLayerAlpha(0f, 0f, 512f, 512f, (255 * alpha).toInt())
+        part(c, RobinAssets.tapBase, null)
+        part(c, RobinAssets.chainL, sway(166.25f, 319f, 243.75f, 348f, 0.2f * sin(t / 170f)))
+        part(c, RobinAssets.chainR, sway(308.75f, 343f, 360f, 297.25f, 0.2f * sin(t / 170f + 1.7f)))
+        part(c, RobinAssets.starR, swing.apply { setRotate(12f * sin(t / 200f), 372.5f, 283f) })
+        part(c, RobinAssets.starS, swing.apply { setRotate(12f * sin(t / 200f + 2f), 303.75f, 347.25f) })
+        c.restore()
+        c.restore()
+    }
+
+    private val swing = Matrix()
+
+    /** Geser sejajar garis antar kedua gantungan (a, b): ujung rantai tetap menempel, bagian tengah berayun. */
+    private fun sway(ax: Float, ay: Float, bx: Float, by: Float, k: Float): Matrix {
+        val len = hypot(bx - ax, by - ay)
+        val ux = (bx - ax) / len
+        val uy = (by - ay) / len
+        val nx = -uy
+        val ny = ux
+        val na = nx * ax + ny * ay
+        return swing.apply {
+            setValues(floatArrayOf(
+                1f + k * ux * nx, k * ux * ny, -k * ux * na,
+                k * uy * nx, 1f + k * uy * ny, -k * uy * na,
+                0f, 0f, 1f))
+        }
+    }
+
+    private fun part(c: Canvas, bmp: Bitmap?, m: Matrix?) {
+        if (bmp == null) return
+        c.save()
+        if (m != null) c.concat(m)
+        c.drawBitmap(bmp, 0f, 0f, image)
+        c.restore()
+    }
+
     private fun drawParts(c: Canvas, now: Long) {
         val it = parts.iterator()
         while (it.hasNext()) {
             val q = it.next()
             if (q.born < 0L) q.born = now
             val t = (now - q.born).toFloat()
-            val life = when (q.kind) { GOLD_NOTE -> 900f; FEATHER -> 1600f; NOTE -> 1300f; else -> 650f }
+            val life = when (q.kind) { GOLD_NOTE -> 900f; FEATHER -> 1600f; NOTE -> 1300f; EMBLEM -> EMBLEM_MS; else -> 650f }
             if (t >= life) { it.remove(); continue }
             var px = q.x + q.vx * t
             var py = q.y + q.vy * t
             val fade = 1f - (t / life).pow(3)
             when (q.kind) {
+                EMBLEM -> emblem(c, q.x, q.y, q.size, t)
                 GOLD_NOTE -> {
                     py += 0.000045f * u * t * t
                     radiant(c, notes[q.shape], px, py, q.size * popIn(t * 1.5f), GOLD, fade)
@@ -346,6 +399,8 @@ class RobinTrail(d: Float) : Trail(d) {
         const val FEATHER = 1
         const val NOTE = 2
         const val SPARK = 3
+        const val EMBLEM = 4
+        const val EMBLEM_MS = 1100f
 
         fun Path.head(px: Float, py: Float) = apply { addOval(px - 1.25f, py - 0.9f, px + 1.25f, py + 0.9f, Path.Direction.CW) }
         fun Path.bar(px: Float, py: Float, w: Float, h: Float) = apply { addRect(px, py, px + w, py + h, Path.Direction.CW) }
