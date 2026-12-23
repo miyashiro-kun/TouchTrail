@@ -17,9 +17,16 @@ const SPIRAL_GROW: f32 = 1400.0;
 const INNER: f32 = 34.0; // jari-jari awal, tersembunyi di balik tongkat
 const OUTER: f32 = 250.0;
 const TURNS: f32 = 2.5;
-const CHUNKS: usize = 30; // potongan warna gradasi
+const CHUNKS: usize = 36; // potongan garis, supaya ujungnya bisa memudar halus
 const STEPS: usize = 8; // titik per potongan
 const SPIRAL_NOTES: usize = 26;
+const TWINKLES: usize = 34; // kelap-kelip di sepanjang garis
+// kepakan sayap bawah; titik putar dalam piksel gambar 400x400
+const FLAP_MS: f32 = 1400.0;
+const PIVOT_L: P = (166.0, 292.5);
+const PIVOT_R: P = (222.0, 286.5);
+const SWING_L: f32 = 18.0;
+const SWING_R: f32 = 22.0;
 // partikel
 const POP_MS: f32 = 900.0;
 const FEATHER_MS: f32 = 1600.0;
@@ -30,6 +37,7 @@ const MAX_PARTS: usize = 160;
 const PURPLE: Rgb = [170, 80, 255];
 const GOLD: Rgb = [255, 200, 72];
 const WHITE: Rgb = [255, 255, 255];
+const HALO: Rgb = [228, 224, 255]; // pendar putih kebiruan
 /// Tangga nada pentatonik C, jadi urutan acak tetap enak didengar.
 const SCALE: [f32; 10] = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25, 587.33, 659.25, 783.99, 880.0];
 
@@ -59,7 +67,10 @@ pub struct Melody {
     rng: Rng,
     now: f32,  // milidetik, ikut pengaturan panjang dan fade
     real: f32, // milidetik asli, untuk membedakan klik dan tahan
-    staff: Pixmap,
+    root: Pixmap, // pangkal sayap, diam di paling bawah
+    body: Pixmap,
+    wing_l: Pixmap,
+    wing_r: Pixmap,
     notes: [Vec<Path>; 3],
     feather: Vec<Path>, // [bilah, tulang]
     star: Vec<Path>,
@@ -76,9 +87,8 @@ pub struct Melody {
     parts: Vec<Part>,
 }
 
-fn load() -> Pixmap {
-    let img = image::load_from_memory(include_bytes!("../assets/melodi_staff.png"))
-        .expect("png tongkat rusak").to_rgba8();
+fn load(bytes: &[u8]) -> Pixmap {
+    let img = image::load_from_memory(bytes).expect("png tongkat rusak").to_rgba8();
     let mut pm = Pixmap::new(img.width(), img.height()).expect("ukuran png tongkat salah");
     for (d, s) in pm.data_mut().chunks_exact_mut(4).zip(img.pixels()) {
         let a = s[3] as u32;
@@ -178,6 +188,12 @@ fn spiral((cx, cy): P, u: f32, spin: f32, offset: f32, d: f32) -> P {
 /// Jarak antar garis paranada, melebar ke luar.
 fn line_gap(u: f32, d: f32) -> f32 { (INNER * (OUTER / INNER).powf(u) * 0.036).max(1.8) * d }
 
+/// 1 di pangkal, memudar sampai 0 di ujung. `t` = 0..1 sepanjang garis.
+fn taper(t: f32) -> f32 {
+    let k = ((t - 0.45) / 0.55).clamp(0.0, 1.0);
+    1.0 - k * k * (3.0 - 2.0 * k)
+}
+
 /// Skala tongkat saat muncul (sedikit memantul).
 fn pop_in(age: f32) -> f32 {
     let k = (age / 240.0).clamp(0.0, 1.0);
@@ -187,7 +203,11 @@ fn pop_in(age: f32) -> f32 {
 impl Melody {
     pub fn new(d: f32, seed: u32) -> Self {
         Melody {
-            d, rng: Rng(seed | 1), now: 0.0, real: 0.0, staff: load(),
+            d, rng: Rng(seed | 1), now: 0.0, real: 0.0,
+            root: load(include_bytes!("../assets/melodi_root.png")),
+            body: load(include_bytes!("../assets/melodi_body.png")),
+            wing_l: load(include_bytes!("../assets/melodi_wing_l.png")),
+            wing_r: load(include_bytes!("../assets/melodi_wing_r.png")),
             notes: note_shapes(), feather: feather_shapes(), star: star_shape(), piano: Piano::default(),
             pressed: false, holding: false, moved: false, down_at: 0.0, start: (0.0, 0.0),
             head: None, shown_at: None, released_at: None, dropped: (0.0, 0.0), parts: vec![],
@@ -331,11 +351,13 @@ impl Melody {
         let spin = -now / 2600.0;
         let id = Transform::identity();
 
-        // lima garis paranada, dipotong-potong supaya warnanya bergradasi ungu -> emas
+        // lima garis paranada putih berpendar, transparan di ujungnya
         for n in 0..CHUNKS {
             let from = n as f32 / CHUNKS as f32;
             if from >= grown { break; }
             let to = ((n + 1) as f32 / CHUNKS as f32).min(grown);
+            let alpha = fade * taper((from + to) / 2.0 / grown);
+            if alpha <= 0.01 { continue; }
             let mut pb = PathBuilder::new();
             for line in -2..=2 {
                 for s in 0..=STEPS {
@@ -345,11 +367,23 @@ impl Melody {
                 }
             }
             let Some(path) = pb.finish() else { continue };
-            let color = mix(PURPLE, GOLD, from);
-            let alpha = fade * (1.0 - ((from - 0.85) / 0.15).max(0.0) * 0.6); // ujung memudar
             let stroke = |width: f32| Stroke { width: width * d, ..Default::default() };
-            pm.stroke_path(&path, &paint(color, 0.20 * alpha), &stroke(4.5), id, None); // pendar
-            pm.stroke_path(&path, &paint(mix(color, WHITE, 0.25), 0.9 * alpha), &stroke(1.1), id, None);
+            pm.stroke_path(&path, &paint(HALO, 0.09 * alpha), &stroke(8.0), id, None);
+            pm.stroke_path(&path, &paint(HALO, 0.22 * alpha), &stroke(3.6), id, None);
+            pm.stroke_path(&path, &paint(WHITE, 0.95 * alpha), &stroke(1.2), id, None);
+        }
+
+        // partikel kelap-kelip, tersebar di sekitar garis
+        for i in 0..TWINKLES {
+            let n = i as f32;
+            let u = (n * 0.618_034).fract(); // sebaran merata tapi tidak berbaris
+            if u > grown { continue; }
+            let beat = (now / (150.0 + (i % 7) as f32 * 35.0) + n * 2.4).sin().max(0.0);
+            let shine = beat * beat * beat;
+            let offset = ((n * 0.381_97).fract() - 0.5) * 9.0 * line_gap(u, d);
+            let p = spiral(c, u, spin, offset, d);
+            let size = (3.0 + (i % 4) as f32 * 1.4) * d * (0.4 + 0.6 * shine);
+            glowing(pm, &self.star, p, size, 0.0, HALO, fade * shine * taper(u / grown).max(0.25), d);
         }
 
         // not mengalir ke luar sambil naik turun di paranada
@@ -362,14 +396,14 @@ impl Melody {
             // not berdiri tegak lurus terhadap garis
             let rot = (u * TURNS * TAU + spin).to_degrees();
             let edge = (u / 0.06).min((1.0 - u) / 0.08).clamp(0.0, 1.0);
-            glowing(pm, &self.notes[i % 3], p, gap * 0.95, rot, mix(PURPLE, GOLD, u), fade * edge, d);
+            glowing(pm, &self.notes[i % 3], p, gap * 0.95, rot, mix(PURPLE, GOLD, u), fade * edge * taper(u / grown).max(0.15), d);
         }
     }
 
     fn draw_staff(&self, pm: &mut Pixmap, (x, y): P, age: f32, fade: f32) {
         let d = self.d;
         let alpha = fade * (age / 120.0).clamp(0.0, 1.0);
-        let scale = pop_in(age) * 140.0 * d / self.staff.width() as f32;
+        let scale = pop_in(age) * d * 280.0 / 696.0; // piksel layar per piksel gambar
         if alpha <= 0.0 || scale <= 0.0 { return; }
         let float = (self.now / 420.0).sin() * 3.0 * d;
 
@@ -385,10 +419,23 @@ impl Melody {
             pm.fill_path(&disc, &glow, FillRule::Winding, Transform::identity(), None);
         }
 
-        let (w, h) = (self.staff.width() as f32 * scale, self.staff.height() as f32 * scale);
-        let ts = Transform::from_scale(scale, scale).post_translate(x - w / 2.0, y - h / 2.0 + float);
-        let p = PixmapPaint { opacity: alpha, quality: FilterQuality::Bilinear, ..Default::default() };
-        pm.draw_pixmap(0, 0, self.staff.as_ref(), &p, ts, None);
+        // lapisan digabung dulu, supaya saat memudar tidak saling tembus
+        let Some(mut staff) = Pixmap::new(self.body.width(), self.body.height()) else { return };
+        let flap = 0.5 - 0.5 * (self.now * TAU / FLAP_MS).cos(); // 0 = terangkat, 1 = turun
+        let smooth = PixmapPaint { quality: FilterQuality::Bilinear, ..Default::default() };
+        let layers = [
+            (&self.root, Transform::identity()),
+            (&self.wing_l, Transform::from_rotate_at(-SWING_L * flap, PIVOT_L.0, PIVOT_L.1)),
+            (&self.wing_r, Transform::from_rotate_at(SWING_R * flap, PIVOT_R.0, PIVOT_R.1)),
+            (&self.body, Transform::identity()),
+        ];
+        for (layer, turn) in layers {
+            staff.draw_pixmap(0, 0, layer.as_ref(), &smooth, turn, None);
+        }
+        // (194, 215) = tengah tongkat di dalam gambar
+        let ts = Transform::from_scale(scale, scale).post_translate(x - 194.0 * scale, y - 215.0 * scale + float);
+        let p = PixmapPaint { opacity: alpha, ..smooth };
+        pm.draw_pixmap(0, 0, staff.as_ref(), &p, ts, None);
     }
 
     fn draw_parts(&self, pm: &mut Pixmap, ox: f32, oy: f32) {
