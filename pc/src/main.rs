@@ -118,6 +118,9 @@ fn main() {
         );
         let (hwnd, menu_hwnd) = (overlay(), overlay());
         if hwnd.is_null() || menu_hwnd.is_null() { return; }
+        // menu tidak ikut terpotret, jadi latar di belakangnya aman dipotret berulang
+        let live = SetWindowDisplayAffinity(menu_hwnd, WDA_EXCLUDEFROMCAPTURE) != 0;
+        let mut grabbed = Instant::now();
 
         let seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -245,10 +248,17 @@ fn main() {
                 if menu.closed() {
                     showing = false;
                     ShowWindow(menu_hwnd, SW_HIDE);
-                } else if let Some(pm) = menu.draw() {
-                    present(menu_hwnd, &pm, menu.x, menu.y);
-                    // tampilkan setelah digambar, supaya isi lama tidak berkedip sebelum animasi
-                    ShowWindow(menu_hwnd, SW_SHOWNOACTIVATE);
+                } else {
+                    // potret ulang sekitar 30 fps supaya pembiasan mengikuti layar
+                    if live && grabbed.elapsed() >= Duration::from_millis(33) {
+                        grabbed = Instant::now();
+                        menu.capture();
+                    }
+                    if let Some(pm) = menu.draw() {
+                        present(menu_hwnd, &pm, menu.x, menu.y);
+                        // tampilkan setelah digambar, supaya isi lama tidak berkedip sebelum animasi
+                        ShowWindow(menu_hwnd, SW_SHOWNOACTIVATE);
+                    }
                 }
             }
 
