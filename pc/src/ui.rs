@@ -36,10 +36,6 @@ enum Hit { Tab(usize), Min, Tray, Max, Close, Card(usize), Dot(usize), Apply, To
 #[derive(Clone, Copy, PartialEq)]
 enum Press { Slider(usize), Card(usize, f32) } // Card: indeks dan x awal
 
-/// Urutan kartu di carousel (isinya indeks di LIST). Robin di posisi ke-3.
-const ORDER: [usize; LIST.len()] = [0, 1, 10, 2, 3, 4, 5, 6, 7, 8, 9];
-fn position(kind: usize) -> usize { ORDER.iter().position(|&k| k == kind).unwrap_or(0) }
-
 const SLIDERS: [&str; 3] = ["Ukuran", "Panjang jejak", "Waktu fade"];
 
 struct View {
@@ -133,7 +129,7 @@ pub unsafe fn already_running() -> bool {
 pub unsafe fn create(kind: usize) {
     {
         let mut v = VIEW.lock().unwrap();
-        (v.kind, v.focus, v.pos) = (kind, position(kind), position(kind) as f32);
+        (v.kind, v.focus, v.pos) = (kind, kind, kind as f32);
         v.covers = (0..LIST.len()).map(|i| std::fs::read(cover_path(i)?).ok().and_then(|b| decode(&b))).collect();
         v.logo = decode(include_bytes!("../assets/icon.png"));
     }
@@ -182,7 +178,7 @@ pub unsafe fn sync(kind: usize, enabled: bool, cfg: Cfg) {
     {
         let mut v = VIEW.lock().unwrap();
         if v.kind == kind && v.enabled == enabled && v.cfg == cfg { return; }
-        if v.kind != kind { v.focus = position(kind); }
+        if v.kind != kind { v.focus = kind; }
         (v.kind, v.enabled, v.cfg) = (kind, enabled, cfg);
     }
     let hwnd = WINDOW.load(SeqCst);
@@ -270,7 +266,7 @@ fn shapes(v: &View, s: f32) -> Option<Pixmap> {
             Hit::Card(i) => {
                 let [x, y, w, h] = cards[i];
                 if x > v.w || x + w < 0.0 { continue; }
-                if let Some(Some(img)) = v.covers.get(ORDER[i]) {
+                if let Some(Some(img)) = v.covers.get(i) {
                     picture(&mut pm, img, cards[i], 28.0, s);
                     let stops = vec![GradientStop::new(0.55, Color::TRANSPARENT), GradientStop::new(1.0, Color::from_rgba8(0, 0, 0, 170))];
                     if let Some(shader) = LinearGradient::new(Point::from_xy(x, y), Point::from_xy(x, y + h), stops, SpreadMode::Pad, Transform::identity()) {
@@ -287,7 +283,7 @@ fn shapes(v: &View, s: f32) -> Option<Pixmap> {
                 dot(&mut pm, cx, cy, 6.0, &ink(BLUE, 1.0), s);
                 dot(&mut pm, cx, cy, 4.0, &ink(BG, 1.0), s);
             } else { dot(&mut pm, cx, cy, 3.0, &ink(BONE, 1.0), s); },
-            Hit::Apply => rounded(&mut pm, r, 22.0, &ink(if ORDER[v.focus] == v.kind { BONE } else { BLUE }, if over { 0.88 } else { 1.0 }), None, s),
+            Hit::Apply => rounded(&mut pm, r, 22.0, &ink(if v.focus == v.kind { BONE } else { BLUE }, if over { 0.88 } else { 1.0 }), None, s),
             Hit::Toggle => {
                 rounded(&mut pm, panel(v), 24.0, &ink(WHITE, 1.0), None, s);
                 let tx = x + w - 60.0;
@@ -317,10 +313,10 @@ fn labels(v: &View) -> Vec<Label> {
         match hit {
             Hit::Tab(t) => out.push(l(["Trail", "Setting"][t], r, 15.0, t == v.tab, if t == v.tab { BLUE } else { INK }, CENTER)),
             Hit::Card(i) if w >= 100.0 && x < v.w && x + w > 0.0 => {
-                let color = if matches!(v.covers.get(ORDER[i]), Some(Some(_))) { WHITE } else { INK };
-                out.push(l(LIST[ORDER[i]].0, [x + 20.0, y + h - 52.0, w - 40.0, 30.0], 18.0, true, color, LEFT));
+                let color = if matches!(v.covers.get(i), Some(Some(_))) { WHITE } else { INK };
+                out.push(l(LIST[i].0, [x + 20.0, y + h - 52.0, w - 40.0, 30.0], 18.0, true, color, LEFT));
             }
-            Hit::Apply => out.push(l(if ORDER[v.focus] == v.kind { "Sedang dipakai" } else { "Terapkan" }, r, 15.0, true, WHITE, CENTER)),
+            Hit::Apply => out.push(l(if v.focus == v.kind { "Sedang dipakai" } else { "Terapkan" }, r, 15.0, true, WHITE, CENTER)),
             Hit::Toggle => out.push(l("Trail aktif di seluruh layar", r, 16.0, false, INK, LEFT)),
             Hit::Slider(i) => {
                 let rect = [x + 12.0, y - 22.0, w - 24.0, 22.0];
@@ -542,7 +538,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             KillTimer(hwnd, HOLD);
             let held = VIEW.lock().unwrap().press.take();
             ReleaseCapture();
-            if let Some(Press::Card(i, _)) = held { cover_menu(hwnd, ORDER[i]); }
+            if let Some(Press::Card(i, _)) = held { cover_menu(hwnd, i); }
         }
         WM_LBUTTONDOWN => {
             let press = match at() {
@@ -602,7 +598,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                         Some(Hit::Max) => { ShowWindow(hwnd, if IsZoomed(hwnd) != 0 { SW_RESTORE } else { SW_MAXIMIZE }); }
                         Some(Hit::Close) => PostQuitMessage(0),
                         Some(Hit::Dot(i)) => go(hwnd, i),
-                        Some(Hit::Apply) if ORDER[focus] != kind => input::push(Ev::Select(ORDER[focus])),
+                        Some(Hit::Apply) if focus != kind => input::push(Ev::Select(focus)),
                         Some(Hit::Toggle) => input::push(Ev::Toggle),
                         Some(Hit::Reset) => input::push(Ev::Reset),
                         _ => {}

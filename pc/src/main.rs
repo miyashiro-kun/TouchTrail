@@ -27,7 +27,7 @@ use windows_sys::Win32::{
 };
 
 fn config() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("TouchTrail").join("trail7.txt"))
+    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("TouchTrail").join("trail8.txt"))
 }
 
 fn read(p: PathBuf) -> Option<usize> {
@@ -37,9 +37,13 @@ fn read(p: PathBuf) -> Option<usize> {
 fn load() -> usize {
     config()
         .and_then(|p| {
-            // pilihan versi lama: trail setelah Aeon Aha bergeser satu karena ada LV.999
-            let old = p.with_file_name("trail6.txt");
-            read(p).or_else(|| read(old).map(|i| if i >= trails::LV999 { i + 1 } else { i }))
+            // pilihan versi lama (trail6, trail7) digeser mengikuti urutan baru
+            read(p.clone()).or_else(|| {
+                let seventh = read(p.with_file_name("trail7.txt"))
+                    .or_else(|| read(p.with_file_name("trail6.txt")).map(|i| if i >= 1 { i + 1 } else { i }));
+                // Robin pindah dari indeks 10 ke 2
+                seventh.map(|i| match i { 10 => 2, 2..=9 => i + 1, _ => i })
+            })
         })
         .filter(|&i| i < trails::LIST.len())
         .unwrap_or(0)

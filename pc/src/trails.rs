@@ -4,21 +4,21 @@ use std::f32::consts::TAU;
 use tiny_skia::*;
 
 pub const LV999: usize = 1;
-pub const YUGIOH: usize = 2;
-pub const RASENGAN: usize = 3;
-pub const SPECTRUM: usize = 7;
-pub const MELODY: usize = 10;
-const DRAGON: usize = 4;
-const HOLE: usize = 5;
-const CRACK: usize = 6;
-const STORM: usize = 8;
-const SAKURA: usize = 9;
+pub const YUGIOH: usize = 3;
+pub const RASENGAN: usize = 4;
+pub const SPECTRUM: usize = 8;
+pub const MELODY: usize = 2;
+const DRAGON: usize = 5;
+const HOLE: usize = 6;
+const CRACK: usize = 7;
+const STORM: usize = 9;
+const SAKURA: usize = 10;
 
 /// Nama dan warna aksen.
 pub const LIST: [(&str, [u8; 3]); 11] = [
     ("Aeon Aha", [224, 32, 44]),
-    ("Robin", [255, 205, 110]),
     ("LV.999", [212, 92, 255]),
+    ("Robin", [255, 205, 110]),
     ("Yu-Gi-Oh!", [201, 166, 107]),
     ("Rasengan", [95, 180, 255]),
     ("Naga Giok", [60, 210, 140]),
@@ -27,7 +27,6 @@ pub const LIST: [(&str, [u8; 3]); 11] = [
     ("Circular Audio Spectrum", [0, 230, 200]),
     ("Petir", [120, 200, 255]),
     ("Badai Sakura", [255, 150, 190]),
-    
 ];
 
 type P = (f32, f32);
