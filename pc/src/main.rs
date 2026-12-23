@@ -1,18 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod input;
 mod mask;
-mod menu;
-mod rasengan;
-mod spectrum;
-mod trails;
-mod tray;
-mod ygo;
-mod ygo_assets;
-mod ygo_aura;
 
-use input::{down, Ev, ENABLED, MENU_OPEN};
-use std::{path::PathBuf, sync::atomic::Ordering::SeqCst, mem::{size_of, zeroed}, ptr::{null, null_mut}, thread, time::{Duration, Instant}};
+use std::{mem::{size_of, zeroed}, ptr::{null, null_mut}, thread, time::{Duration, Instant}};
 use tiny_skia::Pixmap;
 use windows_sys::Win32::{
     Foundation::{HWND, POINT, SIZE},
@@ -21,22 +11,8 @@ use windows_sys::Win32::{
     UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
-fn config() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("TouchTrail").join("trail6.txt"))
-}
-
-fn load() -> usize {
-    config().and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|t| t.trim().parse().ok())
-        .filter(|&i| i < trails::LIST.len())
-        .unwrap_or(0)
-}
-
-fn save(kind: usize) {
-    if let Some(p) = config() {
-        if let Some(dir) = p.parent() { let _ = std::fs::create_dir_all(dir); }
-        let _ = std::fs::write(p, kind.to_string());
-    }
+fn down(key: u16) -> bool {
+    unsafe { GetAsyncKeyState(key as i32) < 0 }
 }
 
 /// Menampilkan isi pixmap sebagai jendela transparan di posisi (x, y).
@@ -79,11 +55,6 @@ unsafe fn present(hwnd: HWND, pm: &Pixmap, x: i32, y: i32) {
     ReleaseDC(null_mut(), screen);
 }
 
-/// Taruh overlay di urutan teratas tanpa mengambil fokus dari game.
-unsafe fn raise(hwnd: HWND) {
-    SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-}
-
 fn main() {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -95,38 +66,25 @@ fn main() {
         wc.lpszClassName = class.as_ptr();
         RegisterClassW(&wc);
 
-        let overlay = || CreateWindowExW(
+        let hwnd = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class.as_ptr(), class.as_ptr(), WS_POPUP,
             0, 0, 1, 1, null_mut(), null_mut(), instance, null(),
         );
-        let (hwnd, menu_hwnd) = (overlay(), overlay());
-        if hwnd.is_null() || menu_hwnd.is_null() { return; }
+        if hwnd.is_null() { return; }
 
         let seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|t| t.subsec_nanos())
             .unwrap_or(1);
-        let scale = GetDpiForSystem() as f32 / 96.0;
-        let mut masks = mask::Masks::new(scale, seed);
-        let mut fx = trails::Fx::new(scale, seed);
-        let mut menu = menu::Menu::new(scale);
-        let mut ball = rasengan::Rasengan::new(scale, seed);
-        let mut cards = ygo::Ygo::new(scale, seed);
-        let mut spec = spectrum::Spectrum::new(scale);
-        let mut kind = load();
-        let tray_hwnd = tray::create();
-        input::start();
+        let mut trail = mask::Masks::new(GetDpiForSystem() as f32 / 96.0, seed);
         let mut last = Instant::now();
         let mut was_down = false;
         let mut visible = false;
-        let mut showing = false; // menu sudah tampil
-        let mut raised = Instant::now();
 
-        'run: loop {
+        loop {
             let mut msg: MSG = zeroed();
             while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
-                if msg.message == WM_QUIT { break 'run; }
                 DispatchMessageW(&msg);
             }
             // Ctrl + Alt + Q untuk keluar
@@ -134,119 +92,22 @@ fn main() {
 
             let dt = last.elapsed().as_secs_f32().min(0.05);
             last = Instant::now();
-            masks.update(dt);
-            fx.update(dt);
-            cards.update(dt);
-            ball.update(dt);
-            spec.update(dt);
-
-            // game sering menaruh jendelanya di atas overlay, jadi naikkan lagi secara berkala
-            if (visible || showing) && raised.elapsed() >= Duration::from_millis(250) {
-                raised = Instant::now();
-                raise(hwnd);
-                if showing { raise(menu_hwnd); } // menu tetap di atas trail
-            }
+            trail.update(dt);
 
             let mut p = POINT { x: 0, y: 0 };
-            let has_cursor = GetCursorPos(&mut p) != 0;
-
-            // Menu pilihan trail
-            let mut close = None;
-            for ev in input::take() {
-                match ev {
-                    Ev::Open(x, y) => {
-                        let mut mi: MONITORINFO = zeroed();
-                        mi.cbSize = size_of::<MONITORINFO>() as u32;
-                        GetMonitorInfoW(MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST), &mut mi);
-                        let r = mi.rcWork;
-                        let (w, h) = (menu.width(), menu.height());
-                        let mx = (x - w / 2).min(r.right - w).max(r.left);
-                        let my = (y - h / 2).min(r.bottom - h).max(r.top);
-                        menu.open(mx, my, kind);
-                        // dibuka lagi selagi animasi tutup: sembunyikan dulu agar tidak ikut terpotret
-                        if showing {
-                            ShowWindow(menu_hwnd, SW_HIDE);
-                            DwmFlush();
-                        }
-                        menu.capture();
-                        raised = Instant::now() - Duration::from_secs(1); // naikkan di frame berikutnya
-                        close = None;
-                        showing = true;
-                    }
-                    Ev::Press(y) => menu.press(y),
-                    Ev::Release(x, y) => close = menu.release(x, y).or(close),
-                    Ev::Wheel(delta) => menu.scroll(delta),
-                    Ev::Cancel => close = Some(false),
-                }
-            }
-            if showing {
-                if !menu.closing() {
-                    if down(VK_ESCAPE) { close = Some(false); }
-                    if !ENABLED.load(SeqCst) { close = Some(false); }
-                    if has_cursor { menu.motion(p.y); }
-                }
-                menu.update(dt);
-                if !menu.closing() {
-                    kind = menu.selected(); // yang di tengah = aktif
-                    if let Some(keep) = close {
-                        if !keep { kind = menu.original(); }
-                        save(kind);
-                        // mouse langsung bisa dipakai lagi selagi animasi tutup berjalan
-                        MENU_OPEN.store(false, SeqCst);
-                        menu.close(keep);
-                    }
-                }
-                if menu.closed() {
-                    showing = false;
-                    ShowWindow(menu_hwnd, SW_HIDE);
-                } else if let Some(pm) = menu.draw() {
-                    present(menu_hwnd, &pm, menu.x, menu.y);
-                    // tampilkan setelah digambar, supaya isi lama tidak berkedip sebelum animasi
-                    ShowWindow(menu_hwnd, SW_SHOWNOACTIVATE);
-                }
-            }
-
-            // Trail
-            let enabled = ENABLED.load(SeqCst);
-            if !enabled {
-                masks.clear();
-                fx.clear();
-                cards.clear();
-                ball.clear();
-                spec.clear();
-            } else if kind == trails::YUGIOH && !showing {
-                cards.prepare();
-            }
-            // audio dibuka setelah menu ditutup, supaya scroll menu tidak tersendat
-            if !showing { spec.listen(enabled && kind == trails::SPECTRUM, dt); }
-            if has_cursor {
+            if GetCursorPos(&mut p) != 0 {
                 let is_down = down(VK_LBUTTON);
-                if is_down && enabled && !down(VK_RBUTTON) && !MENU_OPEN.load(SeqCst) {
-                    let (x, y) = (p.x as f32, p.y as f32);
-                    match kind {
-                        0 => masks.drag(x, y, !was_down),
-                        trails::YUGIOH => cards.drag(x, y, !was_down),
-                        trails::RASENGAN => ball.drag(x, y, !was_down),
-                        trails::SPECTRUM => spec.drag(x, y, !was_down),
-                        _ => fx.drag(kind, x, y, !was_down),
-                    }
-                }
+                if is_down { trail.drag(p.x as f32, p.y as f32, !was_down); }
                 was_down = is_down;
             }
 
-            match bounds(&masks, fx.points().chain(cards.points()).chain(ball.points()).chain(spec.points()), 70.0 * scale) {
+            match trail.bounds() {
                 Some((x, y, w, h)) => {
                     if let Some(mut pm) = Pixmap::new(w, h) {
-                        masks.draw(&mut pm, x as f32, y as f32);
-                        fx.draw(&mut pm, x as f32, y as f32);
-                        cards.draw(&mut pm, x as f32, y as f32);
-                        ball.draw(&mut pm, x as f32, y as f32);
-                        spec.draw(&mut pm, x as f32, y as f32);
+                        trail.draw(&mut pm, x as f32, y as f32);
                         present(hwnd, &pm, x, y);
                         if !visible {
                             ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-                            raise(hwnd);
-                            if showing { raise(menu_hwnd); }
                             visible = true;
                         }
                     }
@@ -261,19 +122,5 @@ fn main() {
                 }
             }
         }
-        tray::remove(tray_hwnd);
     }
-}
-
-/// Gabungan area topeng dan trail lainnya.
-fn bounds(masks: &mask::Masks, points: impl Iterator<Item = (f32, f32)>, pad: f32) -> Option<(i32, i32, u32, u32)> {
-    let mut b = masks.bounds().map(|(x, y, w, h)| (x as f32, y as f32, x as f32 + w as f32, y as f32 + h as f32));
-    for (x, y) in points {
-        let (l, t, r, bt) = b.unwrap_or((x - pad, y - pad, x + pad, y + pad));
-        b = Some((l.min(x - pad), t.min(y - pad), r.max(x + pad), bt.max(y + pad)));
-    }
-    b.map(|(l, t, r, bt)| {
-        let (l, t) = (l.floor(), t.floor());
-        (l as i32, t as i32, (r - l).min(8000.0) as u32, (bt - t).min(8000.0) as u32)
-    })
 }

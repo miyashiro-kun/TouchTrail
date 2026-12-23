@@ -24,16 +24,16 @@ const PNG: [&[u8]; 7] = [
 ];
 
 type P = (f32, f32);
-pub struct Rng(pub u32);
+struct Rng(u32);
 impl Rng {
-    pub fn f(&mut self) -> f32 {
+    fn f(&mut self) -> f32 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 17;
         self.0 ^= self.0 << 5;
         (self.0 >> 8) as f32 / 16_777_216.0
     }
-    pub fn r(&mut self, a: f32, b: f32) -> f32 { a + self.f() * (b - a) }
-    pub fn sign(&mut self) -> f32 { if self.f() < 0.5 { -1.0 } else { 1.0 } }
+    fn r(&mut self, a: f32, b: f32) -> f32 { a + self.f() * (b - a) }
+    fn sign(&mut self) -> f32 { if self.f() < 0.5 { -1.0 } else { 1.0 } }
 }
 
 struct Tex { front: Pixmap, back: Pixmap, side: Pixmap }
@@ -93,7 +93,7 @@ fn project(m: &Mask, th: f32, u: f32, v: f32, depth: f32) -> P {
 fn rotate(p: P, a: f32) -> P { (p.0 * a.cos() - p.1 * a.sin(), p.0 * a.sin() + p.1 * a.cos()) }
 
 /// Isi segitiga d dengan bagian tekstur s (pemetaan affine).
-pub fn triangle(pm: &mut Pixmap, tex: &Pixmap, s: [P; 3], d: [P; 3], alpha: f32) {
+fn triangle(pm: &mut Pixmap, tex: &Pixmap, s: [P; 3], d: [P; 3], alpha: f32) {
     let sub = |a: P, b: P| (a.0 - b.0, a.1 - b.1);
     let (s1, s2, d1, d2) = (sub(s[1], s[0]), sub(s[2], s[0]), sub(d[1], d[0]), sub(d[2], d[0]));
     let det = s1.0 * s2.1 - s2.0 * s1.1;
@@ -115,7 +115,7 @@ pub fn triangle(pm: &mut Pixmap, tex: &Pixmap, s: [P; 3], d: [P; 3], alpha: f32)
     pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
 }
 
-pub fn solid(r: u8, g: u8, b: u8, a: f32) -> Paint<'static> {
+fn solid(r: u8, g: u8, b: u8, a: f32) -> Paint<'static> {
     let mut p = Paint::default();
     p.anti_alias = true;
     p.set_color_rgba8(r, g, b, (a.clamp(0.0, 1.0) * 255.0) as u8);
@@ -134,13 +134,6 @@ impl Masks {
             d, rng: Rng(seed | 1), tex, masks: vec![], confetti: vec![], ribbons: vec![], pieces: vec![],
             last: (0.0, 0.0), acc: 0.0, gap: 0.0, next: seed as usize % 7,
         }
-    }
-
-    pub fn clear(&mut self) {
-        self.masks.clear();
-        self.confetti.clear();
-        self.ribbons.clear();
-        self.pieces.clear();
     }
 
     /// Dipanggil selama tombol kiri ditahan; first = baru ditekan.
