@@ -1,142 +1,119 @@
-//! Jendela utama: saklar trail, pilihan trail, pengaturan per trail, dan tombol keluar.
-//! Menutup jendela hanya menyembunyikannya; trail tetap jalan lewat ikon tray.
+//! Jendela utama tanpa bingkai: bilah atas (logo, tab, tombol jendela), carousel trail, dan pengaturan.
 use crate::{config::{self, Cfg}, input::{self, Ev}, mask::solid, trails::LIST};
-use std::{mem::{size_of, zeroed}, ptr::{null, null_mut}, sync::{atomic::{AtomicPtr, Ordering::SeqCst}, Mutex}};
+use std::{mem::{size_of, zeroed}, path::PathBuf, ptr::{null, null_mut}, sync::{atomic::{AtomicPtr, Ordering::SeqCst}, Mutex}};
 use tiny_skia::*;
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
-    Graphics::{Dwm::DwmSetWindowAttribute, Gdi::*},
+    Graphics::Gdi::*,
     System::LibraryLoader::GetModuleHandleW,
-    UI::{HiDpi::GetDpiForSystem, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    UI::{Controls::Dialogs::*, HiDpi::GetDpiForSystem, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
 const CLASS: &str = "TouchTrailMain";
 const WM_SHOW: u32 = WM_APP + 2;
-const WM_LEAVE: u32 = 0x02A3; // WM_MOUSELEAVE
+const ANIM: usize = 1;
+const HOLD: usize = 2;
+const START_W: f32 = 960.0;
+const START_H: f32 = 620.0;
+const MIN_W: f32 = 760.0;
+const MIN_H: f32 = 540.0;
+const BAR: f32 = 64.0;
 
-// ukuran pada skala 100%
-const START_W: f32 = 880.0;
-const START_H: f32 = 552.0;
-const MIN_W: f32 = 360.0;
-const MIN_H: f32 = 360.0;
-const WIDE: f32 = 840.0; // mulai lebar ini dipakai dua kolom
-const MAX_CONTENT: f32 = 1180.0;
-
-// Material Design 3, skema gelap dasar
-const SURFACE: [u8; 3] = [0x14, 0x12, 0x18];
-const CONTAINER_LOW: [u8; 3] = [0x1D, 0x1B, 0x20];
-const CONTAINER_HIGHEST: [u8; 3] = [0x36, 0x34, 0x3B];
-const PRIMARY: [u8; 3] = [0xD0, 0xBC, 0xFF];
-const ON_PRIMARY: [u8; 3] = [0x38, 0x1E, 0x72];
-const SECONDARY_CONTAINER: [u8; 3] = [0x4A, 0x44, 0x58];
-const ON_SECONDARY_CONTAINER: [u8; 3] = [0xE8, 0xDE, 0xF8];
-const ON_SURFACE: [u8; 3] = [0xE6, 0xE0, 0xE9];
-const ON_SURFACE_VARIANT: [u8; 3] = [0xCA, 0xC4, 0xD0];
-const OUTLINE: [u8; 3] = [0x93, 0x8F, 0x99];
-const ERROR: [u8; 3] = [0xF2, 0xB8, 0xB5];
+const BG: [u8; 3] = [0xF3, 0xF5, 0xF7];
+const WHITE: [u8; 3] = [0xFF, 0xFF, 0xFF];
+const BLUE: [u8; 3] = [0x2F, 0x80, 0xED];
+const INK: [u8; 3] = [0x1F, 0x3A, 0x4D];
+const GREY: [u8; 3] = [0x78, 0x84, 0x90];
+const LINE: [u8; 3] = [0xDD, 0xE1, 0xE6];
+const BONE: [u8; 3] = [0xC9, 0xCF, 0xD6];
+const RED: [u8; 3] = [0xE5, 0x48, 0x4D];
 
 #[derive(Clone, Copy, PartialEq)]
-enum Hit { Toggle, Trail(usize), Slider(usize), Reset, Hide, Quit, Scrollbar }
+enum Hit { Tab(usize), Min, Tray, Max, Close, Card(usize), Prev, Next, Dot(usize), Apply, Toggle, Slider(usize), Reset }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Drag { Slider(usize), Scroll(f32) } // Scroll: jarak kursor dari atas batang
+enum Press { Slider(usize), Card(usize, f32) } // Card: indeks dan x awal
 
 const SLIDERS: [&str; 3] = ["Ukuran", "Panjang jejak", "Waktu fade"];
 
-/// Posisi semua elemen untuk satu ukuran jendela, sudah digeser sesuai gulungan.
-struct Layout {
-    title: [f32; 4],
-    switch: [f32; 4],
-    heading: [f32; 4],
-    cards: Vec<[f32; 4]>,
-    hint: [f32; 4],
-    panel: [f32; 4],
-    sliders: [[f32; 4]; 3],
-    reset: [f32; 4],
-    note: [f32; 4],
-    hide: [f32; 4],
-    quit: [f32; 4],
-    thumb: Option<[f32; 4]>, // batang gulung, bila isi lebih tinggi dari jendela
-    max_scroll: f32,
+struct View {
+    kind: usize, enabled: bool, cfg: Cfg, tab: usize, focus: usize, pos: f32,
+    hover: Option<Hit>, press: Option<Press>, w: f32, h: f32,
+    covers: Vec<Option<Pixmap>>, logo: Option<Pixmap>,
 }
-
-fn layout(w: f32, h: f32, scroll: f32) -> Layout {
-    let cw = (w - 32.0).min(MAX_CONTENT);
-    let left = ((w - cw) / 2.0).floor();
-    let wide = w >= WIDE;
-    let col = if wide { ((cw - 16.0) / 2.0).floor() } else { cw };
-    // 3, 2, atau 1 kolom kartu trail sesuai ruang
-    let cols = if col >= 640.0 { 3 } else if col >= 380.0 { 2 } else { 1 };
-    let card_w = (col - (cols - 1) as f32 * 8.0) / cols as f32;
-    let grid_end = 184.0 + LIST.len().div_ceil(cols) as f32 * 56.0 - 8.0;
-    let left_end = grid_end + 28.0;
-    let (px, py, pw) = if wide { (left + col + 16.0, 68.0, cw - col - 16.0) } else { (left, left_end + 16.0, cw) };
-    let bottom = left_end.max(py + 352.0) + 12.0;
-    let content_h = bottom + 56.0;
-    let max_scroll = (content_h - h).max(0.0);
-    let scroll = scroll.clamp(0.0, max_scroll);
-    let at = |x: f32, y: f32, w: f32, h: f32| [x, y - scroll, w, h];
-    let by = bottom.max(h - 56.0); // tombol menempel di bawah bila ada ruang
-    let hide_x = left + cw - 184.0;
-    let thumb = (max_scroll > 0.0).then(|| {
-        let th = (h * h / content_h).max(32.0);
-        [w - 10.0, scroll / max_scroll * (h - th), 6.0, th]
-    });
-    Layout {
-        title: at(left + 8.0, 16.0, cw - 16.0, 36.0),
-        switch: at(left, 68.0, col, 72.0),
-        heading: at(left + 8.0, 152.0, col - 16.0, 24.0),
-        cards: (0..LIST.len())
-            .map(|i| at(left + (i % cols) as f32 * (card_w + 8.0), 184.0 + (i / cols) as f32 * 56.0, card_w, 48.0))
-            .collect(),
-        hint: at(left + 8.0, grid_end + 8.0, col - 16.0, 20.0),
-        panel: at(px, py, pw, 324.0),
-        sliders: [0, 1, 2].map(|i| at(px + 16.0, py + 76.0 + i as f32 * 72.0, pw - 32.0, 32.0)),
-        reset: at(px + pw - 172.0, py + 276.0, 156.0, 36.0),
-        note: at(px + 16.0, py + 332.0, pw - 32.0, 20.0),
-        hide: at(hide_x, by, 184.0, 40.0),
-        quit: at(hide_x - 96.0, by, 88.0, 40.0),
-        thumb,
-        max_scroll,
-    }
-}
-
-/// Ujung kiri dan kanan jalur slider.
-fn track([x, _, w, _]: [f32; 4]) -> (f32, f32) { (x + 12.0, x + w - 12.0) }
-
-fn slider_value(x: f32, rect: [f32; 4]) -> f32 {
-    let (a, b) = track(rect);
-    config::MIN + (x - a) / (b - a) * (config::MAX - config::MIN)
-}
-
-struct View { kind: usize, enabled: bool, cfg: Cfg, hover: Option<Hit>, drag: Option<Drag>, w: f32, h: f32, scroll: f32 }
 static VIEW: Mutex<View> = Mutex::new(View {
-    kind: 0, enabled: true, cfg: config::DEFAULT, hover: None, drag: None, w: START_W, h: START_H, scroll: 0.0,
+    kind: 0, enabled: true, cfg: config::DEFAULT, tab: 0, focus: 0, pos: 0.0,
+    hover: None, press: None, w: START_W, h: START_H, covers: Vec::new(), logo: None,
 });
 static WINDOW: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(null_mut());
 
 fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain([0]).collect() }
-
 fn scale() -> f32 { unsafe { GetDpiForSystem() as f32 / 96.0 } }
 
-impl View {
-    fn layout(&self) -> Layout { layout(self.w, self.h, self.scroll) }
-
-    fn hit_at(&self, x: f32, y: f32) -> Option<Hit> {
-        let l = self.layout();
-        let inside = |[left, top, w, h]: [f32; 4]| x >= left && x < left + w && y >= top && y < top + h;
-        if let Some([_, top, _, h]) = l.thumb {
-            if inside([self.w - 14.0, top, 14.0, h]) { return Some(Hit::Scrollbar); }
-        }
-        [(Hit::Toggle, l.switch), (Hit::Reset, l.reset), (Hit::Hide, l.hide), (Hit::Quit, l.quit)].into_iter()
-            .chain(l.sliders.iter().enumerate().map(|(i, &r)| (Hit::Slider(i), r)))
-            .chain(l.cards.iter().enumerate().map(|(i, &r)| (Hit::Trail(i), r)))
-            .find(|&(_, r)| inside(r))
-            .map(|(hit, _)| hit)
-    }
+fn cover_path(i: usize) -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("TouchTrail").join("sampul").join(LIST[i].0))
 }
 
-/// Jika aplikasi sudah berjalan, munculkan jendelanya. true = instance ini tidak perlu lanjut.
+fn decode(bytes: &[u8]) -> Option<Pixmap> {
+    let img = image::load_from_memory(bytes).ok()?.thumbnail(1000, 1000).to_rgba8();
+    let mut pm = Pixmap::new(img.width(), img.height())?;
+    for (d, p) in pm.pixels_mut().iter_mut().zip(img.pixels()) {
+        *d = ColorU8::from_rgba(p[0], p[1], p[2], p[3]).premultiply();
+    }
+    Some(pm)
+}
+
+/// Tinggi area carousel.
+fn car_h(v: &View) -> f32 { (v.h - BAR - 200.0).clamp(240.0, 360.0) }
+
+/// Kartu carousel MD3 (hero di tengah): lebar mengecil menjauhi tengah.
+fn cards(v: &View) -> Vec<[f32; 4]> {
+    let (big, mid, small) = (v.w * 0.42, v.w * 0.18, 56.0);
+    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let widths: Vec<f32> = (0..LIST.len()).map(|i| {
+        let d = (i as f32 - v.pos).abs();
+        if d <= 1.0 { lerp(big, mid, d) } else if d <= 2.0 { lerp(mid, small, d - 1.0) } else { small }
+    }).collect();
+    let center = |i: usize| widths[..i].iter().sum::<f32>() + i as f32 * 8.0 + widths[i] / 2.0;
+    let a = v.pos.floor() as usize;
+    let b = (a + 1).min(LIST.len() - 1);
+    let mut x = v.w / 2.0 - lerp(center(a), center(b), v.pos - a as f32);
+    widths.iter().map(|&w| { let r = [x, BAR + 32.0, w, car_h(v)]; x += w + 8.0; r }).collect()
+}
+
+fn panel(v: &View) -> [f32; 4] { let w = (v.w - 64.0).min(640.0); [(v.w - w) / 2.0, BAR + 24.0, w, 420.0] }
+
+/// Semua area yang bisa diklik; yang lebih dulu menang.
+fn zones(v: &View) -> Vec<(Hit, [f32; 4])> {
+    let w = v.w;
+    let mut z = vec![
+        (Hit::Tab(0), [190.0, 0.0, 80.0, BAR]), (Hit::Tab(1), [270.0, 0.0, 90.0, BAR]),
+        (Hit::Min, [w - 184.0, 0.0, 46.0, BAR]), (Hit::Tray, [w - 138.0, 0.0, 46.0, BAR]),
+        (Hit::Max, [w - 92.0, 0.0, 46.0, BAR]), (Hit::Close, [w - 46.0, 0.0, 46.0, BAR]),
+    ];
+    if v.tab == 0 {
+        let (h, mid) = (car_h(v), BAR + 32.0 + car_h(v) / 2.0);
+        z.push((Hit::Prev, [16.0, mid - 18.0, 36.0, 36.0]));
+        z.push((Hit::Next, [w - 52.0, mid - 18.0, 36.0, 36.0]));
+        z.extend(cards(v).into_iter().enumerate().map(|(i, r)| (Hit::Card(i), r)));
+        let x = w / 2.0 - LIST.len() as f32 * 10.0;
+        z.extend((0..LIST.len()).map(|i| (Hit::Dot(i), [x + i as f32 * 20.0, BAR + 48.0 + h, 20.0, 20.0])));
+        z.push((Hit::Apply, [w / 2.0 - 90.0, BAR + 92.0 + h, 180.0, 44.0]));
+    } else {
+        let [x, y, pw, _] = panel(v);
+        z.push((Hit::Toggle, [x + 16.0, y + 16.0, pw - 32.0, 56.0]));
+        z.extend((0..3).map(|i| (Hit::Slider(i), [x + 16.0, y + 162.0 + i as f32 * 64.0, pw - 32.0, 32.0])));
+        z.push((Hit::Reset, [x + pw - 200.0, y + 364.0, 180.0, 36.0]));
+    }
+    z
+}
+
+fn hit_at(v: &View, x: f32, y: f32) -> Option<Hit> {
+    zones(v).into_iter().find(|(_, [l, t, w, h])| x >= *l && x < l + w && y >= *t && y < t + h).map(|z| z.0)
+}
+
+fn track([x, _, w, _]: [f32; 4]) -> (f32, f32) { (x + 12.0, x + w - 12.0) }
+
 pub unsafe fn already_running() -> bool {
     let other = FindWindowW(wide(CLASS).as_ptr(), null());
     if other.is_null() { return false; }
@@ -147,15 +124,13 @@ pub unsafe fn already_running() -> bool {
     true
 }
 
-/// Ukuran jendela luar (piksel) untuk area isi berukuran w x h pada skala 100%.
-unsafe fn outer_size(w: f32, h: f32) -> (i32, i32) {
-    let mut r = RECT { left: 0, top: 0, right: (w * scale()) as i32, bottom: (h * scale()) as i32 };
-    AdjustWindowRectEx(&mut r, WS_OVERLAPPEDWINDOW, 0, 0);
-    (r.right - r.left, r.bottom - r.top)
-}
-
 pub unsafe fn create(kind: usize) {
-    VIEW.lock().unwrap().kind = kind;
+    {
+        let mut v = VIEW.lock().unwrap();
+        (v.kind, v.focus, v.pos) = (kind, kind, kind as f32);
+        v.covers = (0..LIST.len()).map(|i| std::fs::read(cover_path(i)?).ok().and_then(|b| decode(&b))).collect();
+        v.logo = decode(include_bytes!("../assets/icon.png"));
+    }
     let instance = GetModuleHandleW(null());
     let class = wide(CLASS);
     let mut wc: WNDCLASSW = zeroed();
@@ -166,23 +141,14 @@ pub unsafe fn create(kind: usize) {
     wc.hIcon = LoadIconW(instance, 1 as *const u16);
     wc.hCursor = LoadCursorW(null_mut(), IDC_ARROW);
     RegisterClassW(&wc);
-
-    let style = WS_OVERLAPPEDWINDOW; // bisa di-resize, maximize, dan minimize
     let mut work: RECT = zeroed();
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut work as *mut RECT as *mut _, 0);
-    let (w, h) = outer_size(START_W, START_H);
-    // jangan lebih besar dari layar
-    let (w, h) = (w.min(work.right - work.left), h.min(work.bottom - work.top));
-    let x = work.left + (work.right - work.left - w) / 2;
-    let y = work.top + (work.bottom - work.top - h) / 2;
-    let hwnd = CreateWindowExW(0, class.as_ptr(), wide("TouchTrail").as_ptr(), style,
-        x, y, w, h, null_mut(), null_mut(), instance, null());
+    let w = ((START_W * scale()) as i32).min(work.right - work.left);
+    let h = ((START_H * scale()) as i32).min(work.bottom - work.top);
+    let hwnd = CreateWindowExW(0, class.as_ptr(), wide("TouchTrail").as_ptr(), WS_OVERLAPPEDWINDOW,
+        work.left + (work.right - work.left - w) / 2, work.top + (work.bottom - work.top - h) / 2, w, h,
+        null_mut(), null_mut(), instance, null());
     if hwnd.is_null() { return; }
-    let dark: i32 = 1; // bilah judul gelap
-    DwmSetWindowAttribute(hwnd, 20, &dark as *const i32 as *const _, 4);
-    // bilah judul sewarna permukaan (Windows 11; diabaikan di versi lama)
-    let caption: u32 = SURFACE[0] as u32 | (SURFACE[1] as u32) << 8 | (SURFACE[2] as u32) << 16;
-    DwmSetWindowAttribute(hwnd, 35, &caption as *const u32 as *const _, 4);
     WINDOW.store(hwnd, SeqCst);
     show();
 }
@@ -194,28 +160,31 @@ pub unsafe fn show() {
     SetForegroundWindow(hwnd);
 }
 
-/// true bila titik layar berada di slider atau batang gulung, supaya menyeretnya tidak memunculkan trail.
+/// true bila titik berada di bilah atas, kartu, atau slider, supaya tahan klik di sana tidak memunculkan trail.
 pub unsafe fn on_slider(mut p: POINT) -> bool {
     let hwnd = WINDOW.load(SeqCst);
     if hwnd.is_null() || WindowFromPoint(p) != hwnd || ScreenToClient(hwnd, &mut p) == 0 { return false; }
-    let s = scale();
-    let hit = VIEW.lock().unwrap().hit_at(p.x as f32 / s, p.y as f32 / s);
-    matches!(hit, Some(Hit::Slider(_) | Hit::Scrollbar))
+    let (x, y) = (p.x as f32 / scale(), p.y as f32 / scale());
+    y < BAR || matches!(hit_at(&VIEW.lock().unwrap(), x, y), Some(Hit::Card(_) | Hit::Slider(_)))
 }
 
-/// Samakan tampilan dengan keadaan aplikasi (bisa berubah dari menu roda atau tray).
 pub unsafe fn sync(kind: usize, enabled: bool, cfg: Cfg) {
     {
         let mut v = VIEW.lock().unwrap();
         if v.kind == kind && v.enabled == enabled && v.cfg == cfg { return; }
+        if v.kind != kind { v.focus = kind; }
         (v.kind, v.enabled, v.cfg) = (kind, enabled, cfg);
     }
-    InvalidateRect(WINDOW.load(SeqCst), null(), 0);
+    let hwnd = WINDOW.load(SeqCst);
+    SetTimer(hwnd, ANIM, 15, None);
+    InvalidateRect(hwnd, null(), 0);
 }
 
 fn ink(c: [u8; 3], a: f32) -> Paint<'static> { solid(c[0], c[1], c[2], a) }
 
 fn rounded(pm: &mut Pixmap, [x, y, w, h]: [f32; 4], r: f32, fill: &Paint, edge: Option<&Paint>, s: f32) {
+    if w < 2.0 || h < 2.0 { return; }
+    let r = r.min(w / 2.0).min(h / 2.0);
     let k = r * 0.4477; // busur lingkaran dengan kurva kubik
     let mut p = PathBuilder::new();
     p.move_to(x + r, y);
@@ -242,117 +211,133 @@ fn dot(pm: &mut Pixmap, x: f32, y: f32, r: f32, p: &Paint, s: f32) {
     }
 }
 
-/// Ikon centang berpusat di (x, y).
-fn check(pm: &mut Pixmap, x: f32, y: f32, p: &Paint, s: f32) {
+fn line(pm: &mut Pixmap, pts: &[(f32, f32)], c: [u8; 3], s: f32) {
     let mut b = PathBuilder::new();
-    b.move_to(x - 5.0, y);
-    b.line_to(x - 1.5, y + 3.5);
-    b.line_to(x + 5.5, y - 3.5);
+    for (i, &(x, y)) in pts.iter().enumerate() { if i == 0 { b.move_to(x, y) } else { b.line_to(x, y) } }
     let Some(path) = b.finish() else { return };
-    let stroke = Stroke { width: 2.0, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Default::default() };
-    pm.stroke_path(&path, p, &stroke, Transform::from_scale(s, s), None);
+    let stroke = Stroke { width: 1.5, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Default::default() };
+    pm.stroke_path(&path, &ink(c, 1.0), &stroke, Transform::from_scale(s, s), None);
 }
 
-/// Bentuk-bentuk jendela (tanpa teks).
+/// Gambar mengisi penuh kotak (dipotong di tengah), dengan sudut membulat.
+fn picture(pm: &mut Pixmap, img: &Pixmap, rect: [f32; 4], r: f32, s: f32) {
+    let [x, y, w, h] = rect;
+    let (iw, ih) = (img.width() as f32, img.height() as f32);
+    let k = (w / iw).max(h / ih);
+    let ts = Transform::from_row(k, 0.0, 0.0, k, x + (w - iw * k) / 2.0, y + (h - ih * k) / 2.0);
+    let paint = Paint { shader: Pattern::new(img.as_ref(), SpreadMode::Pad, FilterQuality::Bilinear, 1.0, ts), anti_alias: true, ..Default::default() };
+    rounded(pm, rect, r, &paint, None, s);
+}
+
 fn shapes(v: &View, s: f32) -> Option<Pixmap> {
     let mut pm = Pixmap::new((v.w * s).round() as u32, (v.h * s).round() as u32)?;
-    pm.fill(Color::from_rgba8(SURFACE[0], SURFACE[1], SURFACE[2], 255));
-    let l = v.layout();
-    // lapisan keadaan MD3: 8% saat kursor di atasnya
-    let state = |pm: &mut Pixmap, hit: Hit, rect: [f32; 4], r: f32, c: [u8; 3]| {
-        if v.hover == Some(hit) { rounded(pm, rect, r, &ink(c, 0.08), None, s); }
-    };
-
-    // kartu saklar
-    rounded(&mut pm, l.switch, 16.0, &ink(CONTAINER_LOW, 1.0), None, s);
-    state(&mut pm, Hit::Toggle, l.switch, 16.0, ON_SURFACE);
-    let [x, y, w, h] = l.switch;
-    let (tx, mid) = (x + w - 68.0, y + h / 2.0); // saklar di kanan kartu
-    if v.enabled {
-        rounded(&mut pm, [tx, mid - 16.0, 52.0, 32.0], 16.0, &ink(PRIMARY, 1.0), None, s);
-        dot(&mut pm, tx + 36.0, mid, 12.0, &ink(ON_PRIMARY, 1.0), s);
-        check(&mut pm, tx + 36.0, mid, &ink(PRIMARY, 1.0), s);
-    } else {
-        rounded(&mut pm, [tx + 1.0, mid - 15.0, 50.0, 30.0], 15.0, &ink(OUTLINE, 1.0), None, s);
-        rounded(&mut pm, [tx + 3.0, mid - 13.0, 46.0, 26.0], 13.0, &ink(CONTAINER_HIGHEST, 1.0), None, s);
-        dot(&mut pm, tx + 16.0, mid, 8.0, &ink(OUTLINE, 1.0), s);
-    }
-
-    for (i, (&card, (_, c))) in l.cards.iter().zip(LIST.iter()).enumerate() {
-        let chosen = v.kind == i;
-        let fill = ink(if chosen { SECONDARY_CONTAINER } else { CONTAINER_LOW }, 1.0);
-        rounded(&mut pm, card, 12.0, &fill, None, s);
-        state(&mut pm, Hit::Trail(i), card, 12.0, ON_SURFACE);
-        let mid = card[1] + card[3] / 2.0;
-        dot(&mut pm, card[0] + 22.0, mid, 7.0, &ink(*c, 1.0), s);
-        if chosen { check(&mut pm, card[0] + card[2] - 20.0, mid, &ink(ON_SECONDARY_CONTAINER, 1.0), s); }
-    }
-
-    // pengaturan trail terpilih
-    rounded(&mut pm, l.panel, 16.0, &ink(CONTAINER_LOW, 1.0), None, s);
-    for (i, &rect) in l.sliders.iter().enumerate() {
-        let (a, b) = track(rect);
-        let y = rect[1] + rect[3] / 2.0;
-        let x = a + (v.cfg.get(i) - config::MIN) / (config::MAX - config::MIN) * (b - a);
-        rounded(&mut pm, [a, y - 2.0, b - a, 4.0], 2.0, &ink(CONTAINER_HIGHEST, 1.0), None, s);
-        rounded(&mut pm, [a, y - 2.0, (x - a).max(4.0), 4.0], 2.0, &ink(PRIMARY, 1.0), None, s);
-        if v.drag == Some(Drag::Slider(i)) || v.hover == Some(Hit::Slider(i)) { dot(&mut pm, x, y, 20.0, &ink(PRIMARY, 0.12), s); }
-        dot(&mut pm, x, y, 10.0, &ink(PRIMARY, 1.0), s);
-    }
-    state(&mut pm, Hit::Reset, l.reset, 18.0, PRIMARY);
-
-    // tombol tonal dan tombol teks, berbentuk pil
-    rounded(&mut pm, l.hide, 20.0, &ink(SECONDARY_CONTAINER, 1.0), None, s);
-    state(&mut pm, Hit::Hide, l.hide, 20.0, ON_SECONDARY_CONTAINER);
-    state(&mut pm, Hit::Quit, l.quit, 20.0, ERROR);
-
-    if let Some(thumb) = l.thumb {
-        let active = v.hover == Some(Hit::Scrollbar) || matches!(v.drag, Some(Drag::Scroll(_)));
-        rounded(&mut pm, thumb, 3.0, &ink(OUTLINE, if active { 1.0 } else { 0.5 }), None, s);
+    pm.fill(Color::from_rgba8(BG[0], BG[1], BG[2], 255));
+    rounded(&mut pm, [0.0, 0.0, v.w, BAR], 0.0, &ink(WHITE, 1.0), None, s);
+    rounded(&mut pm, [0.0, BAR - 1.0, v.w, 2.0], 0.0, &ink(LINE, 1.0), None, s);
+    if let Some(logo) = &v.logo { picture(&mut pm, logo, [20.0, 16.0, 32.0, 32.0], 8.0, s); }
+    let cards = cards(v);
+    for (hit, r) in zones(v) {
+        let [x, y, w, h] = r;
+        let (cx, cy, over) = (x + w / 2.0, y + h / 2.0, v.hover == Some(hit));
+        match hit {
+            Hit::Tab(t) => if t == v.tab { rounded(&mut pm, [x + 16.0, BAR - 4.0, w - 32.0, 4.0], 2.0, &ink(BLUE, 1.0), None, s); },
+            Hit::Min | Hit::Tray | Hit::Max | Hit::Close => {
+                if over { rounded(&mut pm, r, 0.0, &ink(if hit == Hit::Close { RED } else { INK }, if hit == Hit::Close { 0.2 } else { 0.08 }), None, s); }
+                match hit {
+                    Hit::Min => line(&mut pm, &[(cx - 6.0, cy), (cx + 6.0, cy)], INK, s),
+                    Hit::Tray => {
+                        line(&mut pm, &[(cx, cy - 7.0), (cx, cy + 2.0)], INK, s);
+                        line(&mut pm, &[(cx - 4.0, cy - 2.0), (cx, cy + 2.0), (cx + 4.0, cy - 2.0)], INK, s);
+                        line(&mut pm, &[(cx - 7.0, cy + 6.0), (cx + 7.0, cy + 6.0)], INK, s);
+                    }
+                    Hit::Max => line(&mut pm, &[(cx - 5.0, cy - 5.0), (cx + 5.0, cy - 5.0), (cx + 5.0, cy + 5.0), (cx - 5.0, cy + 5.0), (cx - 5.0, cy - 5.0)], INK, s),
+                    _ => {
+                        line(&mut pm, &[(cx - 5.0, cy - 5.0), (cx + 5.0, cy + 5.0)], INK, s);
+                        line(&mut pm, &[(cx + 5.0, cy - 5.0), (cx - 5.0, cy + 5.0)], INK, s);
+                    }
+                }
+            }
+            Hit::Card(i) => {
+                let [x, y, w, h] = cards[i];
+                if x > v.w || x + w < 0.0 { continue; }
+                if let Some(Some(img)) = v.covers.get(i) {
+                    picture(&mut pm, img, cards[i], 28.0, s);
+                    let stops = vec![GradientStop::new(0.55, Color::TRANSPARENT), GradientStop::new(1.0, Color::from_rgba8(0, 0, 0, 170))];
+                    if let Some(shader) = LinearGradient::new(Point::from_xy(x, y), Point::from_xy(x, y + h), stops, SpreadMode::Pad, Transform::identity()) {
+                        rounded(&mut pm, cards[i], 28.0, &Paint { shader, anti_alias: true, ..Default::default() }, None, s);
+                    }
+                } else {
+                    // skeleton
+                    rounded(&mut pm, cards[i], 28.0, &ink(LINE, 1.0), None, s);
+                    dot(&mut pm, x + w / 2.0, y + h * 0.38, (w * 0.16).min(44.0), &ink(BONE, 1.0), s);
+                    rounded(&mut pm, [x + 20.0, y + h - 76.0, w - 40.0, 10.0], 5.0, &ink(BONE, 1.0), None, s);
+                }
+            }
+            Hit::Prev | Hit::Next => {
+                rounded(&mut pm, r, 18.0, &ink(WHITE, if over { 1.0 } else { 0.85 }), Some(&ink(LINE, 1.0)), s);
+                let d = if hit == Hit::Prev { -3.0 } else { 3.0 };
+                line(&mut pm, &[(cx - d, cy - 6.0), (cx + d, cy), (cx - d, cy + 6.0)], INK, s);
+            }
+            Hit::Dot(i) => if i == v.focus {
+                dot(&mut pm, cx, cy, 6.0, &ink(BLUE, 1.0), s);
+                dot(&mut pm, cx, cy, 4.0, &ink(BG, 1.0), s);
+            } else { dot(&mut pm, cx, cy, 3.0, &ink(BONE, 1.0), s); },
+            Hit::Apply => rounded(&mut pm, r, 22.0, &ink(if v.focus == v.kind { BONE } else { BLUE }, if over { 0.88 } else { 1.0 }), None, s),
+            Hit::Toggle => {
+                rounded(&mut pm, panel(v), 24.0, &ink(WHITE, 1.0), None, s);
+                let tx = x + w - 60.0;
+                rounded(&mut pm, [tx, cy - 16.0, 52.0, 32.0], 16.0, &ink(if v.enabled { BLUE } else { BONE }, 1.0), None, s);
+                dot(&mut pm, tx + if v.enabled { 36.0 } else { 16.0 }, cy, 12.0, &ink(WHITE, 1.0), s);
+            }
+            Hit::Slider(i) => {
+                let (a, b) = track(r);
+                let k = a + (v.cfg.get(i) - config::MIN) / (config::MAX - config::MIN) * (b - a);
+                rounded(&mut pm, [a, cy - 2.0, b - a, 4.0], 2.0, &ink(LINE, 1.0), None, s);
+                rounded(&mut pm, [a, cy - 2.0, k - a, 4.0], 2.0, &ink(BLUE, 1.0), None, s);
+                dot(&mut pm, k, cy, 10.0, &ink(BLUE, 1.0), s);
+            }
+            Hit::Reset => rounded(&mut pm, r, 18.0, &ink(BLUE, if over { 0.14 } else { 0.07 }), None, s),
+        }
     }
     Some(pm)
+}
+
+struct Label { text: String, rect: [f32; 4], size: f32, bold: bool, color: [u8; 3], align: u32 }
+
+fn labels(v: &View) -> Vec<Label> {
+    let l = |t: &str, rect, size, bold, color, align| Label { text: t.into(), rect, size, bold, color, align };
+    let mut out = vec![l("TouchTrail", [62.0, 0.0, 120.0, BAR], 20.0, true, INK, LEFT)];
+    for (hit, r) in zones(v) {
+        let [x, y, w, h] = r;
+        match hit {
+            Hit::Tab(t) => out.push(l(["Trail", "Setting"][t], r, 15.0, t == v.tab, if t == v.tab { BLUE } else { INK }, CENTER)),
+            Hit::Card(i) if w >= 100.0 && x < v.w && x + w > 0.0 => {
+                let color = if matches!(v.covers.get(i), Some(Some(_))) { WHITE } else { INK };
+                out.push(l(LIST[i].0, [x + 20.0, y + h - 52.0, w - 40.0, 30.0], 18.0, true, color, LEFT));
+            }
+            Hit::Apply => out.push(l(if v.focus == v.kind { "Sedang dipakai" } else { "Terapkan" }, r, 15.0, true, WHITE, CENTER)),
+            Hit::Toggle => out.push(l("Trail aktif di seluruh layar", r, 16.0, false, INK, LEFT)),
+            Hit::Slider(i) => {
+                let rect = [x + 12.0, y - 22.0, w - 24.0, 22.0];
+                out.push(l(SLIDERS[i], rect, 14.0, false, GREY, LEFT));
+                out.push(l(&format!("{:.2}×", v.cfg.get(i)), rect, 14.0, true, BLUE, RIGHT));
+            }
+            Hit::Reset => out.push(l("Kembalikan bawaan", r, 14.0, true, BLUE, CENTER)),
+            _ => {}
+        }
+    }
+    if v.tab == 0 {
+        out.push(l("Tahan klik pada kartu untuk ganti sampul.", [0.0, BAR + 144.0 + car_h(v), v.w, 20.0], 12.0, false, GREY, CENTER));
+    } else {
+        let [x, y, w, _] = panel(v);
+        out.push(l(&format!("Pengaturan {}", LIST[v.kind].0), [x + 28.0, y + 90.0, w - 56.0, 30.0], 18.0, true, INK, LEFT));
+    }
+    out
 }
 
 const LEFT: u32 = 0;
 const CENTER: u32 = 1;
 const RIGHT: u32 = 2;
-
-struct Label { text: String, rect: [f32; 4], size: f32, bold: bool, color: [u8; 3], align: u32 }
-
-/// Semua teks jendela.
-fn labels(v: &View) -> Vec<Label> {
-    let l = |text: &str, rect, size, bold, color| Label { text: text.into(), rect, size, bold, color, align: LEFT };
-    let at = v.layout();
-    let [x, y, w, _] = at.switch;
-    let status = if v.enabled { "Aktif di seluruh layar" } else { "Dimatikan" };
-    let mut out = vec![
-        l("TouchTrail", at.title, 24.0, false, ON_SURFACE),
-        l("Trail aktif", [x + 16.0, y + 12.0, w - 100.0, 26.0], 16.0, false, ON_SURFACE),
-        l(status, [x + 16.0, y + 38.0, w - 100.0, 22.0], 14.0, false, ON_SURFACE_VARIANT),
-        l("Pilih trail", at.heading, 14.0, true, PRIMARY),
-        l("Tahan klik kiri untuk memakai trail.", at.hint, 12.0, false, ON_SURFACE_VARIANT),
-        Label { align: CENTER, ..l("Sembunyikan ke tray", at.hide, 14.0, true, ON_SECONDARY_CONTAINER) },
-        Label { align: CENTER, ..l("Keluar", at.quit, 14.0, true, ERROR) },
-    ];
-    for (i, (&[x, y, w, h], &(name, _))) in at.cards.iter().zip(LIST.iter()).enumerate() {
-        let chosen = v.kind == i;
-        let color = if chosen { ON_SECONDARY_CONTAINER } else { ON_SURFACE };
-        let size = if name.len() > 18 && w < 240.0 { 12.0 } else { 14.0 };
-        let room = w - if chosen { 72.0 } else { 46.0 }; // sisakan tempat centang
-        out.push(l(name, [x + 38.0, y, room, h], size, chosen, color));
-    }
-    let [px, py, pw, _] = at.panel;
-    out.push(l(&format!("Pengaturan {}", LIST[v.kind].0), [px + 16.0, py + 12.0, pw - 32.0, 28.0], 16.0, true, ON_SURFACE));
-    for (i, name) in SLIDERS.iter().enumerate() {
-        let [x, y, w, _] = at.sliders[i];
-        let rect = [x + 12.0, y - 24.0, w - 24.0, 22.0];
-        out.push(l(name, rect, 14.0, false, ON_SURFACE_VARIANT));
-        out.push(Label { align: RIGHT, ..l(&format!("{:.2}×", v.cfg.get(i)), rect, 14.0, true, PRIMARY) });
-    }
-    out.push(Label { align: CENTER, ..l("Kembalikan bawaan", at.reset, 14.0, true, PRIMARY) });
-    out.push(l("Tersimpan sendiri-sendiri untuk tiap trail.", at.note, 12.0, false, ON_SURFACE_VARIANT));
-    out
-}
 
 unsafe fn text(dc: HDC, s: f32, label: &str, [x, y, w, h]: [f32; 4], size: f32, bold: bool, rgb: [u8; 3], align: u32) {
     let font = CreateFontW(-((size * s) as i32), 0, 0, 0, if bold { 600 } else { 400 }, 0, 0, 0, 1, 0, 0, 5, 0, wide("Segoe UI").as_ptr());
@@ -403,104 +388,176 @@ unsafe fn paint(hwnd: HWND) {
     EndPaint(hwnd, &ps);
 }
 
+/// Menu tahan klik: ganti atau hapus sampul. VIEW tidak boleh terkunci selama menu/dialog terbuka.
+unsafe fn cover_menu(hwnd: HWND, i: usize) {
+    let Some(path) = cover_path(i) else { return };
+    let menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING, 1, wide("Ganti sampul").as_ptr());
+    if path.exists() { AppendMenuW(menu, MF_STRING, 2, wide("Hapus sampul").as_ptr()); }
+    let mut p = POINT { x: 0, y: 0 };
+    GetCursorPos(&mut p);
+    let id = TrackPopupMenu(menu, TPM_RETURNCMD, p.x + 8, p.y + 8, 0, hwnd, null());
+    DestroyMenu(menu);
+    if id == 2 && std::fs::remove_file(&path).is_ok() { VIEW.lock().unwrap().covers[i] = None; }
+    if id == 1 {
+        let filter = wide("Gambar\0*.png;*.jpg;*.jpeg;*.webp\0");
+        let mut file = [0u16; 1024];
+        let mut o: OPENFILENAMEW = zeroed();
+        o.lStructSize = size_of::<OPENFILENAMEW>() as u32;
+        o.hwndOwner = hwnd;
+        o.lpstrFilter = filter.as_ptr();
+        o.lpstrFile = file.as_mut_ptr();
+        o.nMaxFile = file.len() as u32;
+        o.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+        if GetOpenFileNameW(&mut o) == 0 { return; }
+        let end = file.iter().position(|&c| c == 0).unwrap_or(0);
+        let Ok(bytes) = std::fs::read(String::from_utf16_lossy(&file[..end])) else { return };
+        let Some(img) = decode(&bytes) else { return };
+        if let Some(dir) = path.parent() { let _ = std::fs::create_dir_all(dir); }
+        let _ = std::fs::write(&path, &bytes);
+        VIEW.lock().unwrap().covers[i] = Some(img);
+    }
+    InvalidateRect(hwnd, null(), 0);
+}
+
+fn go(hwnd: HWND, i: usize) {
+    VIEW.lock().unwrap().focus = i.min(LIST.len() - 1);
+    unsafe { SetTimer(hwnd, ANIM, 15, None); InvalidateRect(hwnd, null(), 0); }
+}
+
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let s = scale();
     let x = (lparam & 0xFFFF) as i16 as f32 / s;
     let y = ((lparam >> 16) & 0xFFFF) as i16 as f32 / s;
-    let at = || VIEW.lock().unwrap().hit_at(x, y);
-    let drag = || VIEW.lock().unwrap().drag;
+    let at = || hit_at(&VIEW.lock().unwrap(), x, y);
     let redraw = || { InvalidateRect(hwnd, null(), 0); };
-    let hover = |h: Option<Hit>| {
-        let changed = std::mem::replace(&mut VIEW.lock().unwrap().hover, h) != h;
-        if changed { redraw(); }
-    };
-    let end_drag = || {
-        let ended = VIEW.lock().unwrap().drag.take();
-        if let Some(d) = ended {
-            if matches!(d, Drag::Slider(_)) { input::push(Ev::Commit); }
-            redraw();
-        }
-    };
-    // terapkan posisi kursor ke slider atau gulungan yang sedang diseret
-    let apply = |d: Drag| {
-        let mut v = VIEW.lock().unwrap();
-        let l = v.layout();
-        match d {
-            Drag::Slider(i) => input::push(Ev::Set(i, slider_value(x, l.sliders[i]))),
-            Drag::Scroll(grab) => if let Some([.., th]) = l.thumb {
-                v.scroll = ((y - grab) / (v.h - th).max(1.0)).clamp(0.0, 1.0) * l.max_scroll;
-                redraw();
-            },
+    let slide = |i: usize| {
+        let v = VIEW.lock().unwrap();
+        if let Some((_, r)) = zones(&v).into_iter().find(|z| z.0 == Hit::Slider(i)) {
+            let (a, b) = track(r);
+            input::push(Ev::Set(i, config::MIN + (x - a) / (b - a) * (config::MAX - config::MIN)));
         }
     };
     match msg {
-        WM_LBUTTONDOWN => {
-            let started = match at() {
-                Some(Hit::Slider(i)) => Some(Drag::Slider(i)),
-                Some(Hit::Scrollbar) => VIEW.lock().unwrap().layout().thumb.map(|t| Drag::Scroll(y - t[1])),
-                _ => None,
-            };
-            if let Some(d) = started {
-                VIEW.lock().unwrap().drag = Some(d);
-                SetCapture(hwnd);
-                apply(d);
-                redraw();
+        // buang bingkai bawaan; saat maximize, sisihkan tepi yang keluar layar
+        WM_NCCALCSIZE => {
+            if IsZoomed(hwnd) != 0 {
+                let r = &mut *(lparam as *mut RECT);
+                let b = GetSystemMetrics(SM_CXSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
+                r.left += b; r.top += b; r.right -= b; r.bottom -= b;
             }
+            return 0;
         }
-        WM_CAPTURECHANGED => end_drag(),
-        WM_MOUSEMOVE if drag().is_some() => {
-            if let Some(d) = drag() { apply(d); }
+        WM_NCHITTEST => {
+            let mut p = POINT { x: (lparam & 0xFFFF) as i16 as i32, y: ((lparam >> 16) & 0xFFFF) as i16 as i32 };
+            ScreenToClient(hwnd, &mut p);
+            let (x, y) = (p.x as f32 / s, p.y as f32 / s);
+            let v = VIEW.lock().unwrap();
+            if IsZoomed(hwnd) == 0 {
+                let (l, r, t, b) = (x < 6.0, x > v.w - 6.0, y < 6.0, y > v.h - 6.0);
+                let edge = match (l, r, t, b) {
+                    (true, _, true, _) => HTTOPLEFT, (_, true, true, _) => HTTOPRIGHT,
+                    (true, _, _, true) => HTBOTTOMLEFT, (_, true, _, true) => HTBOTTOMRIGHT,
+                    (true, ..) => HTLEFT, (_, true, ..) => HTRIGHT,
+                    (_, _, true, _) => HTTOP, (.., true) => HTBOTTOM, _ => HTNOWHERE,
+                };
+                if edge != HTNOWHERE { return edge as LRESULT; }
+            }
+            return if y < BAR && hit_at(&v, x, y).is_none() { HTCAPTION } else { HTCLIENT } as LRESULT;
         }
-        // lepas setelah menyeret tidak boleh dianggap klik tombol
-        WM_LBUTTONUP if drag().is_some() => {
-            end_drag();
-            ReleaseCapture();
+        WM_GETMINMAXINFO => {
+            (*(lparam as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: (MIN_W * s) as i32, y: (MIN_H * s) as i32 };
         }
         WM_SIZE if wparam as u32 != SIZE_MINIMIZED => {
             {
                 let mut v = VIEW.lock().unwrap();
                 v.w = (lparam & 0xFFFF) as f32 / s;
                 v.h = ((lparam >> 16) & 0xFFFF) as f32 / s;
-                v.scroll = v.scroll.min(v.layout().max_scroll);
             }
             redraw();
         }
-        WM_GETMINMAXINFO => {
-            let (w, h) = outer_size(MIN_W, MIN_H);
-            (*(lparam as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: w, y: h };
-        }
-        WM_MOUSEWHEEL => {
-            let notches = (wparam >> 16) as i16 as f32 / 120.0;
+        WM_TIMER if wparam == ANIM => {
             {
                 let mut v = VIEW.lock().unwrap();
-                let max = v.layout().max_scroll;
-                v.scroll = (v.scroll - notches * 56.0).clamp(0.0, max);
-                v.hover = None;
+                let d = v.focus as f32 - v.pos;
+                if d.abs() < 0.005 { v.pos = v.focus as f32; KillTimer(hwnd, ANIM); } else { v.pos += d * 0.22; }
             }
             redraw();
         }
-        WM_PAINT => paint(hwnd),
-        WM_ERASEBKGND => return 1, // digambar penuh di WM_PAINT, jadi tidak berkedip
-        WM_MOUSEMOVE => {
-            let h = at();
-            hover(h);
-            let mut track = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
-            TrackMouseEvent(&mut track);
-            if h.is_some() { SetCursor(LoadCursorW(null_mut(), IDC_HAND)); } else { SetCursor(LoadCursorW(null_mut(), IDC_ARROW)); }
+        WM_TIMER if wparam == HOLD => {
+            KillTimer(hwnd, HOLD);
+            let held = VIEW.lock().unwrap().press.take();
+            ReleaseCapture();
+            if let Some(Press::Card(i, _)) = held { cover_menu(hwnd, i); }
         }
-        WM_LEAVE => hover(None),
-        // kursor diatur di WM_MOUSEMOVE
+        WM_LBUTTONDOWN => {
+            let press = match at() {
+                Some(Hit::Slider(i)) => Some(Press::Slider(i)),
+                Some(Hit::Card(i)) => Some(Press::Card(i, x)),
+                _ => None,
+            };
+            if let Some(p) = press {
+                VIEW.lock().unwrap().press = Some(p);
+                SetCapture(hwnd);
+                match p { Press::Slider(i) => slide(i), Press::Card(..) => { SetTimer(hwnd, HOLD, 500, None); } }
+            }
+        }
+        WM_MOUSEMOVE => {
+            let press = VIEW.lock().unwrap().press;
+            match press {
+                Some(Press::Slider(i)) => slide(i),
+                // geser kartu: pindah satu item dan batalkan tahan
+                Some(Press::Card(_, x0)) if (x - x0).abs() > 40.0 => {
+                    VIEW.lock().unwrap().press = None;
+                    KillTimer(hwnd, HOLD);
+                    ReleaseCapture();
+                    let f = VIEW.lock().unwrap().focus;
+                    go(hwnd, if x < x0 { f + 1 } else { f.saturating_sub(1) });
+                }
+                _ => {
+                    let h = at();
+                    let changed = std::mem::replace(&mut VIEW.lock().unwrap().hover, h) != h;
+                    if changed { redraw(); }
+                    SetCursor(LoadCursorW(null_mut(), if h.is_some() { IDC_HAND } else { IDC_ARROW }));
+                }
+            }
+        }
         WM_SETCURSOR if (lparam & 0xFFFF) as u32 == HTCLIENT => return 1,
-        WM_LBUTTONUP => match at() {
-            Some(Hit::Toggle) => input::push(Ev::Toggle),
-            Some(Hit::Reset) => input::push(Ev::Reset),
-            Some(Hit::Slider(_) | Hit::Scrollbar) => {}
-            Some(Hit::Trail(i)) => input::push(Ev::Select(i)),
-            Some(Hit::Hide) => { ShowWindow(hwnd, SW_HIDE); }
-            Some(Hit::Quit) => PostQuitMessage(0),
-            None => {}
-        },
-        WM_CLOSE => { ShowWindow(hwnd, SW_HIDE); }
+        WM_LBUTTONUP => {
+            let press = VIEW.lock().unwrap().press.take();
+            KillTimer(hwnd, HOLD);
+            if press.is_some() { ReleaseCapture(); }
+            match press {
+                Some(Press::Slider(_)) => input::push(Ev::Commit),
+                Some(Press::Card(i, _)) => go(hwnd, i),
+                None => {
+                    let hit = at();
+                    let (focus, kind) = { let v = VIEW.lock().unwrap(); (v.focus, v.kind) };
+                    match hit {
+                        Some(Hit::Tab(t)) => VIEW.lock().unwrap().tab = t,
+                        Some(Hit::Min) => { ShowWindow(hwnd, SW_MINIMIZE); }
+                        Some(Hit::Tray) => { ShowWindow(hwnd, SW_HIDE); }
+                        Some(Hit::Max) => { ShowWindow(hwnd, if IsZoomed(hwnd) != 0 { SW_RESTORE } else { SW_MAXIMIZE }); }
+                        Some(Hit::Close) => PostQuitMessage(0),
+                        Some(Hit::Prev) => go(hwnd, focus.saturating_sub(1)),
+                        Some(Hit::Next) => go(hwnd, focus + 1),
+                        Some(Hit::Dot(i)) => go(hwnd, i),
+                        Some(Hit::Apply) if focus != kind => input::push(Ev::Select(focus)),
+                        Some(Hit::Toggle) => input::push(Ev::Toggle),
+                        Some(Hit::Reset) => input::push(Ev::Reset),
+                        _ => {}
+                    }
+                    redraw();
+                }
+            }
+        }
+        WM_MOUSEWHEEL => {
+            let (focus, tab) = { let v = VIEW.lock().unwrap(); (v.focus, v.tab) };
+            if tab == 0 { go(hwnd, if ((wparam >> 16) as i16) < 0 { focus + 1 } else { focus.saturating_sub(1) }); }
+        }
+        WM_PAINT => paint(hwnd),
+        WM_ERASEBKGND => return 1,
+        WM_CLOSE => PostQuitMessage(0),
         WM_SHOW => show(),
         _ => return DefWindowProcW(hwnd, msg, wparam, lparam),
     }
