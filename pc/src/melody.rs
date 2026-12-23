@@ -39,8 +39,8 @@ const PURPLE: Rgb = [170, 80, 255];
 const GOLD: Rgb = [255, 200, 72];
 const WHITE: Rgb = [255, 255, 255];
 const HALO: Rgb = [228, 224, 255]; // pendar putih kebiruan
-/// Tangga nada pentatonik C, jadi urutan acak tetap enak didengar.
-const SCALE: [f32; 10] = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25, 587.33, 659.25, 783.99, 880.0];
+/// Nada tiap klik, berurutan lalu diulang: B4, G#4, F#4, E4, F#4, G#4.
+const TUNE: [f32; 6] = [493.88, 415.30, 369.99, 329.63, 369.99, 415.30];
 
 #[derive(Clone, Copy)]
 enum Kind { Gold, Feather, Note, Spark }
@@ -76,6 +76,7 @@ pub struct Melody {
     feather: Vec<Path>, // [bilah, tulang]
     star: Vec<Path>,
     piano: Piano,
+    step: usize, // nada berikutnya di TUNE
     ears: Spectrum, // hanya dipakai untuk menangkap suara sistem
     level: [f32; BANDS], // level yang sudah dihaluskan
     usual: [f32; BANDS], // rata-rata lambat, untuk mengenali hentakan
@@ -224,7 +225,7 @@ impl Melody {
             body: load(include_bytes!("../assets/melodi_body.png")),
             wing_l: load(include_bytes!("../assets/melodi_wing_l.png")),
             wing_r: load(include_bytes!("../assets/melodi_wing_r.png")),
-            notes: note_shapes(), feather: feather_shapes(), star: star_shape(), piano: Piano::default(),
+            notes: note_shapes(), feather: feather_shapes(), star: star_shape(), piano: Piano::default(), step: 0,
             ears: Spectrum::new(d), level: [0.0; BANDS], usual: [0.0; BANDS],
             pressed: false, holding: false, moved: false, down_at: 0.0, start: (0.0, 0.0),
             head: None, shown_at: None, released_at: None, dropped: (0.0, 0.0), parts: vec![],
@@ -335,8 +336,8 @@ impl Melody {
 
     fn tap(&mut self, (x, y): P) {
         let d = self.d;
-        let freq = SCALE[((self.rng.f() * SCALE.len() as f32) as usize).min(SCALE.len() - 1)];
-        self.piano.play(freq);
+        self.piano.play(TUNE[self.step]);
+        self.step = (self.step + 1) % TUNE.len();
         let count = 2 + (self.rng.f() * 3.0) as usize;
         for i in 0..count {
             let spread = i as f32 - (count - 1) as f32 / 2.0;
