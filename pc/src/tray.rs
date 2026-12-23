@@ -1,5 +1,5 @@
 //! Ikon system tray beserta menunya.
-use crate::input::{self, Ev, ENABLED, MENU_OPEN};
+use crate::input::{self, Ev, ENABLED, MENU_OPEN, OBS};
 use std::{mem::{size_of, zeroed}, ptr::{null, null_mut}, sync::atomic::{AtomicU32, Ordering::SeqCst}};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
@@ -36,6 +36,8 @@ unsafe fn show_menu(hwnd: HWND) {
     AppendMenuW(menu, MF_STRING, 4, wide("Buka TouchTrail").as_ptr());
     AppendMenuW(menu, MF_STRING | check, 1, wide("Trail aktif").as_ptr());
     AppendMenuW(menu, MF_STRING, 2, wide("Pilih trail...").as_ptr());
+    let obs = if OBS.load(SeqCst) { MF_CHECKED } else { 0 };
+    AppendMenuW(menu, MF_STRING | obs, 5, wide("Mode OBS").as_ptr());
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
     AppendMenuW(menu, MF_STRING, 3, wide("Keluar").as_ptr());
     let mut p = POINT { x: 0, y: 0 };
@@ -52,6 +54,7 @@ unsafe fn show_menu(hwnd: HWND) {
         }
         3 => PostQuitMessage(0),
         4 => crate::ui::show(),
+        5 => { OBS.fetch_xor(true, SeqCst); }
         _ => {}
     }
 }

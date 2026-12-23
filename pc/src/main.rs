@@ -16,7 +16,7 @@ mod ygo;
 mod ygo_assets;
 mod ygo_aura;
 
-use input::{down, Ev, ENABLED, MENU_OPEN};
+use input::{down, Ev, ENABLED, MENU_OPEN, OBS};
 use std::{path::PathBuf, sync::atomic::Ordering::SeqCst, mem::{size_of, zeroed}, ptr::{null, null_mut}, thread, time::{Duration, Instant}};
 use tiny_skia::Pixmap;
 use windows_sys::Win32::{
@@ -147,6 +147,8 @@ fn main() {
         let mut last = Instant::now();
         let mut was_down = false;
         let mut visible = false;
+        let mut obs = false; // Mode OBS sedang diterapkan
+        let mut blank = false; // overlay selayar sudah dikosongkan
         let mut showing = false; // menu sudah tampil
         let mut raised = Instant::now();
 
@@ -155,6 +157,18 @@ fn main() {
             while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
                 if msg.message == WM_QUIT { break 'run; }
                 DispatchMessageW(&msg);
+            }
+            // Mode OBS: overlay jadi jendela biasa selayar penuh, supaya muncul di Window Capture
+            if OBS.load(SeqCst) != obs {
+                obs = !obs;
+                ShowWindow(hwnd, SW_HIDE); // gaya jendela diganti selagi tersembunyi
+                (visible, blank) = (false, false);
+                let listing = if obs { WS_EX_APPWINDOW } else { WS_EX_TOOLWINDOW };
+                let style = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE | listing;
+                SetWindowLongW(hwnd, GWL_EXSTYLE, style as i32);
+                let name = if obs { "TouchTrail Overlay" } else { "TouchTrail" };
+                let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+                SetWindowTextW(hwnd, name.as_ptr());
             }
             // Ctrl + Alt + Q untuk keluar
             if down(VK_CONTROL) && down(VK_MENU) && down(b'Q' as u16) { break; }
@@ -302,7 +316,17 @@ fn main() {
                 was_down = is_down;
             }
 
-            match bounds(&masks, fx.points().chain(cards.points()).chain(ball.points()).chain(spec.points()).chain(wings.points()).chain(melody.points()), 70.0 * scale * size) {
+            let found = bounds(&masks, fx.points().chain(cards.points()).chain(ball.points()).chain(spec.points()).chain(wings.points()).chain(melody.points()), 70.0 * scale * size);
+            let active = found.is_some();
+            // Mode OBS: ukuran tetap selayar utama, dan sekali digambar kosong saat efek habis
+            let frame = if !obs {
+                found
+            } else if active || !blank {
+                Some((0, 0, GetSystemMetrics(SM_CXSCREEN) as u32, GetSystemMetrics(SM_CYSCREEN) as u32))
+            } else {
+                None
+            };
+            match frame {
                 Some((x, y, w, h)) => {
                     if let Some(mut pm) = Pixmap::new(w, h) {
                         masks.draw(&mut pm, x as f32, y as f32);
@@ -313,6 +337,7 @@ fn main() {
                         wings.draw(&mut pm, x as f32, y as f32);
                         melody.draw(&mut pm, x as f32, y as f32);
                         present(hwnd, &pm, x, y);
+                        blank = !active;
                         if !visible {
                             ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                             raise(hwnd);
@@ -323,7 +348,7 @@ fn main() {
                     DwmFlush(); // ikuti refresh rate layar
                 }
                 None => {
-                    if visible {
+                    if visible && !obs {
                         ShowWindow(hwnd, SW_HIDE);
                         visible = false;
                     }

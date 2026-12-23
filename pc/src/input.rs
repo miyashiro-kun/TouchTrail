@@ -10,6 +10,7 @@ pub enum Ev { Open(i32, i32), Press(i32), Release(i32, i32), Wheel(i32), Cancel,
 
 pub static ENABLED: AtomicBool = AtomicBool::new(true);
 pub static MENU_OPEN: AtomicBool = AtomicBool::new(false);
+pub static OBS: AtomicBool = AtomicBool::new(false);
 
 struct State { events: Vec<Ev>, gesture: Option<(i32, i32)>, swallowed: u8 }
 static STATE: Mutex<State> = Mutex::new(State { events: Vec::new(), gesture: None, swallowed: 0 });
