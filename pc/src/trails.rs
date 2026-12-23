@@ -17,7 +17,6 @@ const SAKURA: usize = 9;
 /// Nama dan warna aksen.
 pub const LIST: [(&str, [u8; 3]); 11] = [
     ("Aeon Aha", [224, 32, 44]),
-    ("Robin", [255, 205, 110]),
     ("LV.999", [212, 92, 255]),
     ("Yu-Gi-Oh!", [201, 166, 107]),
     ("Rasengan", [95, 180, 255]),
@@ -27,6 +26,7 @@ pub const LIST: [(&str, [u8; 3]); 11] = [
     ("Circular Audio Spectrum", [0, 230, 200]),
     ("Petir", [120, 200, 255]),
     ("Badai Sakura", [255, 150, 190]),
+    ("Robin", [255, 205, 110]),
 ];
 
 type P = (f32, f32);
