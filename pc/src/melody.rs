@@ -33,6 +33,7 @@ const POP_MS: f32 = 900.0;
 const FEATHER_MS: f32 = 1600.0;
 const DROP_MS: f32 = 1300.0;
 const SPARK_MS: f32 = 650.0;
+const EMBLEM_MS: f32 = 1100.0;
 const MAX_PARTS: usize = 160;
 
 const PURPLE: Rgb = [170, 80, 255];
@@ -47,12 +48,12 @@ const TUNE: [f32; 28] = [
 ];
 
 #[derive(Clone, Copy)]
-enum Kind { Gold, Feather, Note, Spark }
+enum Kind { Gold, Feather, Note, Spark, Emblem }
 
 struct Part { kind: Kind, p: P, v: P, size: f32, phase: f32, shape: usize, born: f32 }
 
 fn life(kind: Kind) -> f32 {
-    match kind { Kind::Gold => POP_MS, Kind::Feather => FEATHER_MS, Kind::Note => DROP_MS, Kind::Spark => SPARK_MS }
+    match kind { Kind::Gold => POP_MS, Kind::Feather => FEATHER_MS, Kind::Note => DROP_MS, Kind::Spark => SPARK_MS, Kind::Emblem => EMBLEM_MS }
 }
 
 /// Posisi partikel pada umur `t` milidetik.
@@ -64,6 +65,7 @@ fn position(q: &Part, t: f32, d: f32) -> P {
         Kind::Note => (x + (t / 200.0 + q.phase).sin() * 7.0 * d, y + 0.000025 * d * t * t),
         Kind::Gold => (x, y + 0.000045 * d * t * t),
         Kind::Spark => (x, y + 0.00002 * d * t * t),
+        Kind::Emblem => (q.p.0, q.p.1), // diam di tempat
     }
 }
 
@@ -77,6 +79,7 @@ pub struct Melody {
     wing_l: Pixmap,
     wing_r: Pixmap,
     notes: [Vec<Path>; 3],
+    emblem: [Pixmap; 5], // dasar, rantai kiri, rantai kanan, bintang besar, bintang kecil
     feather: Vec<Path>, // [bilah, tulang]
     star: Vec<Path>,
     piano: Piano,
@@ -105,6 +108,15 @@ fn load(bytes: &[u8]) -> Pixmap {
         d[3] = s[3];
     }
     pm
+}
+
+/// Geser sejajar garis antar kedua gantungan: ujung rantai tetap menempel, bagian tengah berayun.
+fn sway(a: P, b: P, k: f32) -> Transform {
+    let len = (b.0 - a.0).hypot(b.1 - a.1);
+    let (ux, uy) = ((b.0 - a.0) / len, (b.1 - a.1) / len);
+    let (nx, ny) = (-uy, ux);
+    let na = nx * a.0 + ny * a.1;
+    Transform::from_row(1.0 + k * ux * nx, k * uy * nx, k * ux * ny, 1.0 + k * uy * ny, -k * ux * na, -k * uy * na)
 }
 
 /// Kepala not: oval miring.
@@ -229,6 +241,13 @@ impl Melody {
             body: load(include_bytes!("../assets/melodi_body.png")),
             wing_l: load(include_bytes!("../assets/melodi_wing_l.png")),
             wing_r: load(include_bytes!("../assets/melodi_wing_r.png")),
+            emblem: [
+                load(include_bytes!("../assets/melodi_tap_base.png")),
+                load(include_bytes!("../assets/melodi_tap_chain_l.png")),
+                load(include_bytes!("../assets/melodi_tap_chain_r.png")),
+                load(include_bytes!("../assets/melodi_tap_star_r.png")),
+                load(include_bytes!("../assets/melodi_tap_star_s.png")),
+            ],
             notes: note_shapes(), feather: feather_shapes(), star: star_shape(), piano: Piano::default(), step: 0,
             ears: Spectrum::new(d), level: [0.0; BANDS], usual: [0.0; BANDS],
             pressed: false, holding: false, moved: false, down_at: 0.0, start: (0.0, 0.0),
@@ -345,6 +364,8 @@ impl Melody {
         let d = self.d;
         self.piano.play(TUNE[self.step]);
         self.step = (self.step + 1) % TUNE.len();
+        self.parts.retain(|q| !matches!(q.kind, Kind::Emblem)); // satu lambang saja saat klik beruntun
+        self.add(Kind::Emblem, (x, y), (0.0, 0.0), 190.0 * d);
         let count = 2 + (self.rng.f() * 3.0) as usize;
         for i in 0..count {
             let spread = i as f32 - (count - 1) as f32 / 2.0;
@@ -363,7 +384,11 @@ impl Melody {
         let wand = self.shown_at.and(self.head).into_iter()
             .flat_map(move |p| [(p.0 - reach, p.1 - reach), (p.0 + reach, p.1 + reach)]);
         let parts = self.parts.iter().map(move |q| position(q, now - q.born, d));
-        wand.chain(parts)
+        let emblems = self.parts.iter().filter(|q| matches!(q.kind, Kind::Emblem)).flat_map(|q| {
+            let r = q.size * 0.6;
+            [(q.p.0 - r, q.p.1 - r), (q.p.0 + r, q.p.1 + r)]
+        });
+        wand.chain(parts).chain(emblems)
     }
 
     pub fn draw(&self, pm: &mut Pixmap, ox: f32, oy: f32) {
@@ -472,6 +497,28 @@ impl Melody {
         pm.draw_pixmap(0, 0, staff.as_ref(), &p, ts, None);
     }
 
+    /// Lambang klik: diam di tempat; hanya rantai dan bintang gantungnya yang bergoyang.
+    fn draw_emblem(&self, pm: &mut Pixmap, (x, y): P, size: f32, t: f32) {
+        let alpha = (t / 80.0).min((EMBLEM_MS - t) / 350.0).clamp(0.0, 1.0);
+        let s = pop_in(t) * size / 512.0;
+        if alpha <= 0.0 || s <= 0.0 { return; }
+        let Some(mut whole) = Pixmap::new(512, 512) else { return };
+        let smooth = PixmapPaint { quality: FilterQuality::Bilinear, ..Default::default() };
+        let turns = [
+            Transform::identity(),
+            sway((166.25, 319.0), (243.75, 348.0), 0.2 * (t / 170.0).sin()),
+            sway((308.75, 343.0), (360.0, 297.25), 0.2 * (t / 170.0 + 1.7).sin()),
+            Transform::from_rotate_at(12.0 * (t / 200.0).sin(), 372.5, 283.0),
+            Transform::from_rotate_at(12.0 * (t / 200.0 + 2.0).sin(), 303.75, 347.25),
+        ];
+        for (layer, turn) in self.emblem.iter().zip(turns) {
+            whole.draw_pixmap(0, 0, layer.as_ref(), &smooth, turn, None);
+        }
+        // (271, 246) = pusat lingkaran pada gambar
+        let ts = Transform::from_scale(s, s).post_translate(x - 271.0 * s, y - 246.0 * s);
+        pm.draw_pixmap(0, 0, whole.as_ref(), &PixmapPaint { opacity: alpha, ..smooth }, ts, None);
+    }
+
     fn draw_parts(&self, pm: &mut Pixmap, ox: f32, oy: f32) {
         let d = self.d;
         for q in &self.parts {
@@ -481,6 +528,7 @@ impl Melody {
             let p = (x - ox, y - oy);
             let fade = 1.0 - k * k * k;
             match q.kind {
+                Kind::Emblem => self.draw_emblem(pm, p, q.size, t),
                 Kind::Gold => {
                     let size = q.size * pop_in(t * 1.5);
                     radiant(pm, &self.notes[q.shape], p, size, GOLD, fade, d);
