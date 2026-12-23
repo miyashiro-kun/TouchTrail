@@ -1,6 +1,6 @@
 //! Menu roda: 5 baris terlihat, yang di tengah adalah trail aktif.
 //! Scroll punya momentum, dan baris muncul satu per satu saat menu dibuka.
-//! Baris bergaya Liquid Glass: layar di belakang menu dipotret saat dibuka, lalu
+//! Baris bergaya Liquid Glass: layar di belakang menu dipotret berulang selagi terbuka, lalu
 //! diburamkan di dalam baris dan dibiaskan di tepinya.
 use crate::{mask::solid, trails::LIST};
 use std::{mem::{size_of, zeroed}, ptr::null_mut};
@@ -168,13 +168,19 @@ impl Menu {
         (self.wheel, self.drag) = (0, None);
         (self.vel, self.last, self.tau) = (0.0, current as f32, TAU_STEP);
         (self.caught, self.age, self.closing) = (false, 0.0, None);
+        self.backdrop = None; // jangan pakai potret dari bukaan sebelumnya
     }
 
     /// Potret layar di posisi menu. Panggil setelah `open`, selagi jendela menu tersembunyi.
     pub unsafe fn capture(&mut self) {
         let radius = (3.0 * self.d).round().max(1.0) as i32;
-        self.backdrop = grab(self.x, self.y, self.width(), self.height())
-            .and_then(|sharp| Some(Backdrop { frost: frost(&sharp, radius)?, sharp }));
+        // gagal memotret: pakai potret sebelumnya
+        let Some(sharp) = grab(self.x, self.y, self.width(), self.height()) else { return };
+        // FROST = 0 berarti buram tidak terlihat, jadi tidak perlu dihitung
+        let blurred = if FROST > 0.0 { frost(&sharp, radius) } else { Some(sharp.clone()) };
+        if let Some(frost) = blurred {
+            self.backdrop = Some(Backdrop { sharp, frost });
+        }
     }
 
     pub fn selected(&self) -> usize { (self.pos.round() as i32).rem_euclid(N) as usize }
