@@ -297,7 +297,7 @@ fn main() {
             }
             // audio dibuka setelah menu ditutup, supaya scroll menu tidak tersendat
             if !showing { spec.listen(enabled && kind == trails::SPECTRUM, dt); }
-            melody.listen(enabled && kind == trails::MELODY);
+            if !showing { melody.listen(enabled && kind == trails::MELODY, dt); }
             if has_cursor {
                 let is_down = down(VK_LBUTTON);
                 if is_down && !was_down { blocked = ui::on_slider(p); }

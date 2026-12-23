@@ -5,7 +5,7 @@ use cpal::{traits::{DeviceTrait, HostTrait, StreamTrait}, FromSample, SizedSampl
 use std::{collections::VecDeque, f32::consts::TAU, sync::{atomic::{AtomicBool, Ordering::SeqCst}, Arc, Mutex}, time::Instant};
 use tiny_skia::*;
 
-const BANDS: usize = 24;
+pub const BANDS: usize = 24;
 const BARS: usize = BANDS * 2; // cincin dicerminkan kiri-kanan
 const FFT: usize = 2048;
 const TRAIL_LIFE: f32 = 0.55;
@@ -104,6 +104,9 @@ pub struct Spectrum {
 
 impl Spectrum {
     pub fn set_scale(&mut self, d: f32) { self.d = d; }
+
+    /// Level suara sistem saat ini per pita, 0..1 (nol bila tidak sedang menangkap).
+    pub fn levels(&self) -> [f32; BANDS] { self.audio.as_ref().map_or([0.0; BANDS], |a| a.bands()) }
 
     pub fn new(d: f32) -> Self {
         Spectrum { d, audio: None, check: 0.0, level: [0.0; BANDS], time: 0.0, kick: 0.0,

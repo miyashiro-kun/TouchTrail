@@ -2,7 +2,7 @@
 //! Klik: not emas, kilauan, dan bunyi piano.
 //! Tahan/geser: tongkat di kursor, lalu spiral tangga nada tumbuh dari belakangnya.
 //! Saat digeser, bulu putih dan not ungu berjatuhan.
-use crate::{mask::{solid, Rng}, piano::Piano};
+use crate::{mask::{solid, Rng}, piano::Piano, spectrum::{Spectrum, BANDS}};
 use std::f32::consts::{PI, TAU};
 use tiny_skia::*;
 
@@ -20,6 +20,7 @@ const TURNS: f32 = 2.5;
 const CHUNKS: usize = 36; // potongan garis, supaya ujungnya bisa memudar halus
 const STEPS: usize = 8; // titik per potongan
 const SPIRAL_NOTES: usize = 26;
+const JUMP: f32 = 4.5; // loncatan not terjauh, dalam jarak antar garis
 const TWINKLES: usize = 34; // kelap-kelip di sepanjang garis
 // kepakan sayap bawah; titik putar dalam piksel gambar 400x400
 const FLAP_MS: f32 = 1400.0;
@@ -75,6 +76,9 @@ pub struct Melody {
     feather: Vec<Path>, // [bilah, tulang]
     star: Vec<Path>,
     piano: Piano,
+    ears: Spectrum, // hanya dipakai untuk menangkap suara sistem
+    level: [f32; BANDS], // level yang sudah dihaluskan
+    usual: [f32; BANDS], // rata-rata lambat, untuk mengenali hentakan
     pressed: bool,
     holding: bool,
     moved: bool,
@@ -209,6 +213,7 @@ impl Melody {
             wing_l: load(include_bytes!("../assets/melodi_wing_l.png")),
             wing_r: load(include_bytes!("../assets/melodi_wing_r.png")),
             notes: note_shapes(), feather: feather_shapes(), star: star_shape(), piano: Piano::default(),
+            ears: Spectrum::new(d), level: [0.0; BANDS], usual: [0.0; BANDS],
             pressed: false, holding: false, moved: false, down_at: 0.0, start: (0.0, 0.0),
             head: None, shown_at: None, released_at: None, dropped: (0.0, 0.0), parts: vec![],
         }
@@ -217,14 +222,17 @@ impl Melody {
     pub fn set_scale(&mut self, d: f32) { self.d = d; }
 
     /// Lepas perangkat suara bila trail lain yang dipilih.
-    pub fn listen(&mut self, on: bool) {
+    /// Suara sistem ditangkap hanya selagi trail ini dipilih.
+    pub fn listen(&mut self, on: bool, dt: f32) {
         if !on { self.piano.close(); }
+        self.ears.listen(on, dt);
     }
 
     pub fn clear(&mut self) {
         (self.pressed, self.holding) = (false, false);
         (self.head, self.shown_at, self.released_at) = (None, None, None);
         self.parts.clear();
+        (self.level, self.usual) = ([0.0; BANDS], [0.0; BANDS]);
     }
 
     /// Dipanggil selama tombol kiri ditahan; first = baru ditekan.
@@ -261,6 +269,12 @@ impl Melody {
         }
 
         let Some(head) = self.head else { return };
+        // naik cepat, turun pelan, supaya hentakan terlihat jelas tanpa bergetar
+        for (i, heard) in self.ears.levels().into_iter().enumerate() {
+            let speed = if heard > self.level[i] { 40.0 } else { 9.0 };
+            self.level[i] += (heard - self.level[i]) * (real_dt * speed).min(1.0);
+            self.usual[i] += (heard - self.usual[i]) * (real_dt * 2.0).min(1.0);
+        }
         if self.shown_at.is_none() {
             if !self.holding || (!self.moved && self.real - self.down_at < HOLD_MS) { return; }
             self.shown_at = Some(now);
@@ -386,17 +400,19 @@ impl Melody {
             glowing(pm, &self.star, p, size, 0.0, HALO, fade * shine * taper(u / grown).max(0.25), d);
         }
 
-        // not mengalir ke luar sambil naik turun di paranada
+        // not mengalir ke luar; naik turunnya hanya mengikuti irama suara sistem
         for i in 0..SPIRAL_NOTES {
             let u = (i as f32 / SPIRAL_NOTES as f32 + now / 22000.0).fract();
             if u > grown { continue; }
+            let band = i * BANDS / SPIRAL_NOTES;
+            let hit = (self.level[band] * 0.45 + (self.level[band] - self.usual[band]).max(0.0) * 2.0).min(1.0);
             let gap = line_gap(u, d);
-            let bob = (now / 190.0 + i as f32 * 1.9).sin() * gap * 1.8;
-            let p = spiral(c, u, spin, bob, d);
+            let p = spiral(c, u, spin, hit * gap * JUMP, d);
             // not berdiri tegak lurus terhadap garis
             let rot = (u * TURNS * TAU + spin).to_degrees();
             let edge = (u / 0.06).min((1.0 - u) / 0.08).clamp(0.0, 1.0);
-            glowing(pm, &self.notes[i % 3], p, gap * 0.95, rot, mix(PURPLE, GOLD, u), fade * edge * taper(u / grown).max(0.15), d);
+            let size = gap * 0.95 * (1.0 + 0.35 * hit);
+            glowing(pm, &self.notes[i % 3], p, size, rot, mix(PURPLE, GOLD, u), fade * edge * taper(u / grown).max(0.15), d);
         }
     }
 
