@@ -13,6 +13,8 @@ const CLASS: &str = "TouchTrailMain";
 const WM_SHOW: u32 = WM_APP + 2;
 const ANIM: usize = 1;
 const HOLD: usize = 2;
+const WIPE: usize = 3;
+const WIPE_S: f32 = 0.45; // lama transisi tab (detik)
 const START_W: f32 = 960.0;
 const START_H: f32 = 620.0;
 const MIN_W: f32 = 760.0;
@@ -40,10 +42,12 @@ struct View {
     kind: usize, enabled: bool, cfg: Cfg, tab: usize, focus: usize, pos: f32,
     hover: Option<Hit>, press: Option<Press>, w: f32, h: f32,
     covers: Vec<Option<Pixmap>>, logo: Option<Pixmap>,
+    frame: Vec<u8>, old: Vec<u8>, since: Option<std::time::Instant>, back: bool,
 }
 static VIEW: Mutex<View> = Mutex::new(View {
     kind: 0, enabled: true, cfg: config::DEFAULT, tab: 0, focus: 0, pos: 0.0,
     hover: None, press: None, w: START_W, h: START_H, covers: Vec::new(), logo: None,
+    frame: Vec::new(), old: Vec::new(), since: None, back: false,
 });
 static WINDOW: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(null_mut());
 
@@ -149,6 +153,10 @@ pub unsafe fn create(kind: usize) {
         work.left + (work.right - work.left - w) / 2, work.top + (work.bottom - work.top - h) / 2, w, h,
         null_mut(), null_mut(), instance, null());
     if hwnd.is_null() { return; }
+    // jendela tanpa bingkai: minta sudut membulat Windows 11 secara eksplisit
+    // (33 = DWMWA_WINDOW_CORNER_PREFERENCE, 2 = DWMWCP_ROUND; diabaikan di Windows 10)
+    let corner: i32 = 2;
+    windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute(hwnd, 33, &corner as *const i32 as *const _, 4);
     WINDOW.store(hwnd, SeqCst);
     show();
 }
@@ -351,11 +359,38 @@ unsafe fn text(dc: HDC, s: f32, label: &str, [x, y, w, h]: [f32; 4], size: f32, 
     DeleteObject(font);
 }
 
+/// Transisi tab: isi baru tersingkap di balik jejak cahaya bergelombang. Piksel BGRA.
+fn wipe(new: &mut [u8], old: &[u8], w: usize, top: usize, t: f32, back: bool) {
+    let h = new.len() / 4 / w;
+    let (wf, ease) = (w as f32, t * t * (3.0 - 2.0 * t));
+    let (amp, tail) = (wf * 0.05, wf * 0.22);
+    for y in top..h {
+        let k = y as f32 / h as f32;
+        let edge = ease * (wf + 2.0 * amp + tail) - amp + (k * 9.0 + t * 7.0).sin() * amp;
+        // warna jejak: biru di atas, ungu di bawah (urutan B, G, R)
+        let glow = [0xED as f32 + k * 8.0, 0x80 as f32 - k * 50.0, 0x2F as f32 + k * 120.0];
+        for x in 0..w {
+            let i = (y * w + x) * 4;
+            let d = if back { (w - 1 - x) as f32 } else { x as f32 } - edge;
+            if d > 0.0 {
+                new[i..i + 4].copy_from_slice(&old[i..i + 4]);
+            } else if d > -tail {
+                let a = (1.0 + d / tail).powi(3);
+                let core = if d > -3.0 { 1.0 } else { 0.0 }; // tepi putih terang
+                for c in 0..3 {
+                    let mixed = new[i + c] as f32 * (1.0 - a) + glow[c] * a;
+                    new[i + c] = (mixed + (255.0 - mixed) * core) as u8;
+                }
+            }
+        }
+    }
+}
+
 unsafe fn paint(hwnd: HWND) {
     let mut ps: PAINTSTRUCT = zeroed();
     let screen = BeginPaint(hwnd, &mut ps);
     let s = scale();
-    let v = VIEW.lock().unwrap();
+    let mut v = VIEW.lock().unwrap();
     if let Some(pm) = shapes(&v, s) {
         let (w, h) = (pm.width() as i32, pm.height() as i32);
         let dc = CreateCompatibleDC(screen);
@@ -378,6 +413,18 @@ unsafe fn paint(hwnd: HWND) {
             for l in labels(&v) {
                 text(dc, s, &l.text, l.rect, l.size, l.bold, l.color, l.align);
             }
+
+            GdiFlush(); // teks GDI harus selesai sebelum pikselnya diolah
+            let px = std::slice::from_raw_parts_mut(bits as *mut u8, pm.data().len());
+            if let Some(since) = v.since {
+                // jendela berubah ukuran di tengah transisi: lewati saja
+                if v.old.len() == px.len() {
+                    let t = (since.elapsed().as_secs_f32() / WIPE_S).min(1.0);
+                    wipe(px, &v.old, w as usize, (BAR * s) as usize, t, v.back);
+                }
+            }
+            v.frame.clear();
+            v.frame.extend_from_slice(px);
 
             BitBlt(screen, 0, 0, w, h, dc, 0, 0, SRCCOPY);
             SelectObject(dc, old);
@@ -484,6 +531,16 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             }
             redraw();
         }
+        WM_TIMER if wparam == WIPE => {
+            {
+                let mut v = VIEW.lock().unwrap();
+                if v.since.map_or(true, |t| t.elapsed().as_secs_f32() >= WIPE_S) {
+                    v.since = None;
+                    KillTimer(hwnd, WIPE);
+                }
+            }
+            redraw();
+        }
         WM_TIMER if wparam == HOLD => {
             KillTimer(hwnd, HOLD);
             let held = VIEW.lock().unwrap().press.take();
@@ -534,7 +591,15 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                     let hit = at();
                     let (focus, kind) = { let v = VIEW.lock().unwrap(); (v.focus, v.kind) };
                     match hit {
-                        Some(Hit::Tab(t)) => VIEW.lock().unwrap().tab = t,
+                        Some(Hit::Tab(t)) => {
+                            let mut v = VIEW.lock().unwrap();
+                            if v.tab != t {
+                                v.old = v.frame.clone();
+                                v.since = Some(std::time::Instant::now());
+                                (v.tab, v.back, v.hover) = (t, t == 0, None);
+                                SetTimer(hwnd, WIPE, 15, None);
+                            }
+                        }
                         Some(Hit::Min) => { ShowWindow(hwnd, SW_MINIMIZE); }
                         Some(Hit::Tray) => { ShowWindow(hwnd, SW_HIDE); }
                         Some(Hit::Max) => { ShowWindow(hwnd, if IsZoomed(hwnd) != 0 { SW_RESTORE } else { SW_MAXIMIZE }); }
