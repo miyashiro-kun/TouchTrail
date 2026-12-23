@@ -13,6 +13,7 @@ const FADE_MS: f32 = 450.0;
 const TRAIL_MS: f32 = 320.0;
 const CUBE_MS: f32 = 750.0;
 const MAX_CUBES: usize = 60;
+const MAX_GHOSTS: usize = 6;
 /// x, y, lebar, tinggi tiap angka pada komposisi 2048 px.
 const LAYOUT: [f32; 12] = [36.0, 956.0, 540.0, 620.0, 496.0, 620.0, 736.0, 920.0, 940.0, 356.0, 1072.0, 1080.0];
 // koordinat pada komposisi 2618x1472 (sayap kiri; kanan dicerminkan)
@@ -90,6 +91,28 @@ fn blit(pm: &mut Pixmap, src: &Pixmap, [x, y, w, h]: [f32; 4], base: Transform, 
     let paint = PixmapPaint { opacity: opacity.clamp(0.0, 1.0), blend_mode, quality: FilterQuality::Bilinear };
     let ts = base.pre_translate(x, y).pre_scale(w / src.width() as f32, h / src.height() as f32);
     pm.draw_pixmap(0, 0, src.as_ref(), &paint, ts, None);
+}
+
+/// Tempel layer setengah resolusi ke kanvas (2x). Jauh lebih ringan daripada draw_pixmap
+/// berskala karena piksel kosong, bagian terbesar kanvas, langsung dilewati.
+fn upscale2(dst: &mut Pixmap, src: &Pixmap) {
+    let (dw, sw, sh) = (dst.width() as usize, src.width() as usize, src.height() as usize);
+    let px: &[[u8; 4]] = as_pixels(src.data());
+    for (y, row) in dst.data_mut().chunks_exact_mut(dw * 4).enumerate() {
+        let (y0, y1) = ((y / 2).min(sh - 1), ((y + 1) / 2).min(sh - 1));
+        for (x, d) in row.chunks_exact_mut(4).enumerate() {
+            let (x0, x1) = ((x / 2).min(sw - 1), ((x + 1) / 2).min(sw - 1));
+            let q = [px[y0 * sw + x0], px[y0 * sw + x1], px[y1 * sw + x0], px[y1 * sw + x1]];
+            if q.iter().all(|p| p[3] == 0) { continue; }
+            let c = [0, 1, 2, 3].map(|i| (q.iter().map(|p| p[i] as u32).sum::<u32>() + 2) / 4);
+            for i in 0..4 { d[i] = (c[i] + (d[i] as u32 * (255 - c[3]) + 127) / 255).min(255) as u8; }
+        }
+    }
+}
+
+fn as_pixels(data: &[u8]) -> &[[u8; 4]] {
+    // aman: [u8; 4] tidak butuh perataan khusus dan panjang data kelipatan 4
+    unsafe { std::slice::from_raw_parts(data.as_ptr().cast(), data.len() / 4) }
 }
 
 fn blend(a: [u8; 3], b: [u8; 3], f: f32) -> [u8; 3] {
@@ -262,16 +285,18 @@ impl Lv999 {
         let Some(mut layer) = Pixmap::new(pm.width() / 2 + 1, pm.height() / 2 + 1) else { return };
         let half = |p: P| ((p.0 - ox) / 2.0, (p.1 - oy) / 2.0);
         let mut last = head;
+        let mut ghosts = 0;
         for g in self.history.iter().rev() {
-            if (g.p.0 - last.0).hypot(g.p.1 - last.1) < 16.0 * d { continue; }
+            if ghosts == MAX_GHOSTS { break; }
+            if (g.p.0 - last.0).hypot(g.p.1 - last.1) < 26.0 * d { continue; }
             last = g.p;
+            ghosts += 1;
             let q = 1.0 - (now - g.t) / TRAIL_MS;
             self.draw_wing(&mut layer, half(g.p), g.heading, s / 2.0, age, 0.45 * q * alpha, Pass::Glow);
         }
         self.draw_wing(&mut layer, half(head), self.heading, s / 2.0, age, alpha, Pass::Glow);
         self.draw_wing(&mut layer, half(head), self.heading, s / 2.0, age, alpha, Pass::Gap);
-        let paint = PixmapPaint { quality: FilterQuality::Bilinear, ..Default::default() };
-        pm.draw_pixmap(0, 0, layer.as_ref(), &paint, Transform::from_scale(2.0, 2.0), None);
+        upscale2(pm, &layer);
         self.draw_cubes(pm, ox, oy);
         self.draw_wing(pm, at(head), self.heading, s, age, alpha, Pass::Blade);
     }
