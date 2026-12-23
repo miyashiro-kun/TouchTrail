@@ -41,10 +41,9 @@ const WHITE: Rgb = [255, 255, 255];
 const HALO: Rgb = [228, 224, 255]; // pendar putih kebiruan
 /// Nada tiap klik, berurutan lalu diulang: melodi tangan kanan dari dua potongan partitur.
 const TUNE: [f32; 28] = [
-    659.25, 659.25, 659.25, 523.25, 659.25, 698.46, 698.46, 659.25, // E5 E5 E5 C5 E5 F5 F5 E5
-    659.25, 659.25, 659.25, 523.25, 523.25, 659.25, 659.25, 493.88, // E5 E5 E5 C5 C5 E5 E5 B4
-    659.25, 659.25, 659.25, 659.25, 698.46, 783.99, 659.25, // E5 E5 E5 E5 F5 G5 E5
-    987.77, 880.00, 783.99, 659.25, 698.46, // B5 A5 G5 E5 F5
+    659.25, 659.25, 659.25, 523.25, 659.25, 698.46, 698.46, 659.25, 523.25, // E5 E5 E5 C5 E5 F5 F5 E5 C5
+    659.25, 659.25, 659.25, 659.25, 523.25, 659.25, 659.25, 493.88, // E5 E5 E5 E5 C5 E5 E5 B4
+    659.25, 659.25, 523.25, 659.25, 698.46, 698.46, 659.25, 987.77, 880.0, 783.99, 698.46, // E5 E5 C5 E5 F5 F5 E5 B5 A5 G5 F5
 ];
 
 #[derive(Clone, Copy)]
@@ -245,6 +244,9 @@ impl Melody {
         if !on { self.piano.close(); }
         self.ears.listen(on, dt);
     }
+
+    /// Kembali ke nada pertama.
+    pub fn reset_tune(&mut self) { self.step = 0; }
 
     pub fn clear(&mut self) {
         (self.pressed, self.holding) = (false, false);

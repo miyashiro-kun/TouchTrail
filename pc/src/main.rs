@@ -244,6 +244,7 @@ fn main() {
                         settings[kind] = config::DEFAULT;
                         config::save(settings_path().as_deref(), &settings);
                     }
+                    Ev::ResetTune => melody.reset_tune(),
                     Ev::Commit => config::save(settings_path().as_deref(), &settings),
                 }
             }

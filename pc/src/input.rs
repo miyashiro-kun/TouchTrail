@@ -6,7 +6,7 @@ use windows_sys::Win32::{
     UI::{HiDpi::GetDpiForSystem, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
-pub enum Ev { Open(i32, i32), Press(i32), Release(i32, i32), Wheel(i32), Cancel, Toggle, Select(usize), Set(usize, f32), Reset, Commit }
+pub enum Ev { Open(i32, i32), Press(i32), Release(i32, i32), Wheel(i32), Cancel, Toggle, Select(usize), Set(usize, f32), Reset, Commit, ResetTune }
 
 pub static ENABLED: AtomicBool = AtomicBool::new(true);
 pub static MENU_OPEN: AtomicBool = AtomicBool::new(false);
@@ -39,6 +39,12 @@ unsafe fn handle(msg: u32, m: &MSLLHOOKSTRUCT) -> bool {
             if open {
                 s.swallowed |= bit;
                 s.events.push(if left { Ev::Press(y) } else { Ev::Cancel });
+                return true;
+            }
+            // Alt + Z + klik kiri: urutan nada diulang dari awal; klik ditelan
+            if left && ENABLED.load(SeqCst) && down(VK_MENU) && down(b'Z' as u16) {
+                s.swallowed |= bit;
+                s.events.push(Ev::ResetTune);
                 return true;
             }
             // tombol kedua ditekan saat tombol pertama masih ditahan
