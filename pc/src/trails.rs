@@ -3,18 +3,20 @@ use crate::{mask::Rng, ygo_aura::{paint, poly}};
 use std::f32::consts::TAU;
 use tiny_skia::*;
 
-pub const YUGIOH: usize = 1;
-pub const RASENGAN: usize = 2;
-pub const SPECTRUM: usize = 6;
-const DRAGON: usize = 3;
-const HOLE: usize = 4;
-const CRACK: usize = 5;
-const STORM: usize = 7;
-const SAKURA: usize = 8;
+pub const LV999: usize = 1;
+pub const YUGIOH: usize = 2;
+pub const RASENGAN: usize = 3;
+pub const SPECTRUM: usize = 7;
+const DRAGON: usize = 4;
+const HOLE: usize = 5;
+const CRACK: usize = 6;
+const STORM: usize = 8;
+const SAKURA: usize = 9;
 
 /// Nama dan warna aksen.
-pub const LIST: [(&str, [u8; 3]); 9] = [
+pub const LIST: [(&str, [u8; 3]); 10] = [
     ("Aeon Aha", [224, 32, 44]),
+    ("LV.999", [212, 92, 255]),
     ("Yu-Gi-Oh!", [201, 166, 107]),
     ("Rasengan", [95, 180, 255]),
     ("Naga Giok", [60, 210, 140]),
