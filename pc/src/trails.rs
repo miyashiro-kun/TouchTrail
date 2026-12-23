@@ -100,6 +100,8 @@ fn triangle(pm: &mut Pixmap, pts: [P; 3], p: &Paint) {
 }
 
 impl Fx {
+    pub fn set_scale(&mut self, d: f32) { self.d = d; }
+
     pub fn new(d: f32, seed: u32) -> Self {
         Fx {
             d, rng: Rng(seed | 1), time: 0.0, pressed: false, last: (0.0, 0.0), acc: 0.0,

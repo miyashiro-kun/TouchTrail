@@ -103,6 +103,8 @@ pub struct Spectrum {
 }
 
 impl Spectrum {
+    pub fn set_scale(&mut self, d: f32) { self.d = d; }
+
     pub fn new(d: f32) -> Self {
         Spectrum { d, audio: None, check: 0.0, level: [0.0; BANDS], time: 0.0, kick: 0.0,
                    ring: None, touched: false, bursts: Vec::new(), trail: VecDeque::new(), last: (0.0, 0.0), count: 0 }

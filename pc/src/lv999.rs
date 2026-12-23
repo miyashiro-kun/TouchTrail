@@ -60,7 +60,8 @@ struct Pop { p: P, born: f32 }
 pub struct Lv999 {
     d: f32,
     rng: Rng,
-    now: f32, // milidetik
+    now: f32,  // milidetik, ikut pengaturan panjang dan fade
+    real: f32, // milidetik asli, untuk membedakan klik dan tahan
     digits: [Pixmap; 3],
     flashes: [Pixmap; 3],
     blades: [Pixmap; 3],
@@ -110,11 +111,13 @@ fn wing_scale(d: f32, age: f32) -> f32 {
 }
 
 impl Lv999 {
+    pub fn set_scale(&mut self, d: f32) { self.d = d; }
+
     pub fn new(d: f32, seed: u32) -> Self {
         let digits = [webp!("0"), webp!("1"), webp!("2")];
         let flashes = [whiten(&digits[0]), whiten(&digits[1]), whiten(&digits[2])];
         Lv999 {
-            d, rng: Rng(seed | 1), now: 0.0, digits, flashes,
+            d, rng: Rng(seed | 1), now: 0.0, real: 0.0, digits, flashes,
             blades: [webp!("blade0"), webp!("blade1"), webp!("blade2")],
             gaps: [webp!("gap0"), webp!("gap1"), webp!("gap2")],
             glows: [webp!("glow0"), webp!("glow1"), webp!("glow2")],
@@ -137,7 +140,7 @@ impl Lv999 {
     pub fn drag(&mut self, x: f32, y: f32, first: bool) {
         self.pressed = true;
         if first || !self.holding {
-            (self.down_at, self.start) = (self.now, (x, y));
+            (self.down_at, self.start) = (self.real, (x, y));
             (self.moved, self.holding) = (false, true);
             (self.shown_at, self.released_at) = (None, None);
             self.history.clear();
@@ -147,13 +150,14 @@ impl Lv999 {
         self.head = Some((x, y));
     }
 
-    pub fn update(&mut self, dt: f32) {
+    pub fn update(&mut self, dt: f32, real_dt: f32) {
         self.now += dt * 1000.0;
+        self.real += real_dt * 1000.0;
         let now = self.now;
         let held = std::mem::take(&mut self.pressed);
         if self.holding && !held {
             self.holding = false;
-            if !self.moved && self.shown_at.is_none() && now - self.down_at < HOLD_MS {
+            if !self.moved && self.shown_at.is_none() && self.real - self.down_at < HOLD_MS {
                 self.pops.push(Pop { p: self.start, born: now });
                 if self.pops.len() > 6 { self.pops.remove(0); }
                 self.head = None;
@@ -170,7 +174,7 @@ impl Lv999 {
 
         let Some(head) = self.head else { return };
         if self.shown_at.is_none() {
-            if !self.holding || (!self.moved && now - self.down_at < HOLD_MS) { return; }
+            if !self.holding || (!self.moved && self.real - self.down_at < HOLD_MS) { return; }
             self.shown_at = Some(now);
             (self.heading, self.target) = (0.0, 0.0);
             (self.anchor, self.moved_at, self.last_spawn) = (self.start, now, now);

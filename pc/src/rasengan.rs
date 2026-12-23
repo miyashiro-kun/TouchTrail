@@ -131,6 +131,12 @@ fn star(rad: f32, hole: bool) -> Option<Path> {
 }
 
 impl Rasengan {
+    pub fn set_scale(&mut self, d: f32) {
+        self.d = d;
+        self.rad = 21.0 * d;
+        (self.star_body, self.star_full) = (star(self.rad, true), star(self.rad, false));
+    }
+
     pub fn new(d: f32, seed: u32) -> Self {
         let mut r = Rng(seed | 1);
         let rad = 21.0 * d;

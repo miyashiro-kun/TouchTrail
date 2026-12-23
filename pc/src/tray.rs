@@ -25,7 +25,7 @@ unsafe fn notify(hwnd: HWND, action: u32) {
     Shell_NotifyIconW(action, &n);
 }
 
-unsafe fn toggle(hwnd: HWND) {
+pub unsafe fn toggle(hwnd: HWND) {
     ENABLED.fetch_xor(true, SeqCst);
     notify(hwnd, NIM_MODIFY);
 }
@@ -33,6 +33,7 @@ unsafe fn toggle(hwnd: HWND) {
 unsafe fn show_menu(hwnd: HWND) {
     let menu = CreatePopupMenu();
     let check = if ENABLED.load(SeqCst) { MF_CHECKED } else { 0 };
+    AppendMenuW(menu, MF_STRING, 4, wide("Buka TouchTrail").as_ptr());
     AppendMenuW(menu, MF_STRING | check, 1, wide("Trail aktif").as_ptr());
     AppendMenuW(menu, MF_STRING, 2, wide("Pilih trail...").as_ptr());
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
@@ -50,6 +51,7 @@ unsafe fn show_menu(hwnd: HWND) {
             input::push(Ev::Open(p.x, p.y));
         }
         3 => PostQuitMessage(0),
+        4 => crate::ui::show(),
         _ => {}
     }
 }
@@ -57,7 +59,7 @@ unsafe fn show_menu(hwnd: HWND) {
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if msg == WM_TRAY {
         match lparam as u32 {
-            WM_LBUTTONDBLCLK => toggle(hwnd),
+            WM_LBUTTONUP => crate::ui::show(),
             WM_RBUTTONUP => show_menu(hwnd),
             _ => {}
         }

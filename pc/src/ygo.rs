@@ -150,6 +150,8 @@ fn foil(pm: &mut Pixmap, k: &Card, th: f32) {
 }
 
 impl Ygo {
+    pub fn set_scale(&mut self, d: f32) { self.d = d; }
+
     pub fn new(d: f32, seed: u32) -> Self {
         Ygo {
             d, rng: Rng(seed | 1), assets: None, back: None, cards: vec![], sparks: vec![], shatters: vec![],

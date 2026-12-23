@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod config;
 mod input;
 mod lv999;
 mod mask;
@@ -8,6 +9,7 @@ mod rasengan;
 mod spectrum;
 mod trails;
 mod tray;
+mod ui;
 mod ygo;
 mod ygo_assets;
 mod ygo_aura;
@@ -39,6 +41,10 @@ fn load() -> usize {
         })
         .filter(|&i| i < trails::LIST.len())
         .unwrap_or(0)
+}
+
+fn settings_path() -> Option<PathBuf> {
+    Some(config()?.with_file_name("pengaturan.txt"))
 }
 
 fn save(kind: usize) {
@@ -96,6 +102,7 @@ unsafe fn raise(hwnd: HWND) {
 fn main() {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        if ui::already_running() { return; }
         let instance = GetModuleHandleW(null());
         let class: Vec<u16> = "TouchTrail\0".encode_utf16().collect();
         let mut wc: WNDCLASSW = zeroed();
@@ -125,7 +132,11 @@ fn main() {
         let mut wings = lv999::Lv999::new(scale, seed);
         let mut spec = spectrum::Spectrum::new(scale);
         let mut kind = load();
+        let mut settings = config::load(settings_path().as_deref());
+        let mut size = 1.0; // ukuran yang sedang diterapkan
+        let mut blocked = false; // tekan yang dipakai untuk menggeser slider
         let tray_hwnd = tray::create();
+        ui::create(kind);
         input::start();
         let mut last = Instant::now();
         let mut was_down = false;
@@ -144,12 +155,25 @@ fn main() {
 
             let dt = last.elapsed().as_secs_f32().min(0.05);
             last = Instant::now();
-            masks.update(dt);
-            fx.update(dt);
-            cards.update(dt);
-            ball.update(dt);
-            spec.update(dt);
-            wings.update(dt);
+            let cfg = settings[kind];
+            if cfg.size != size {
+                size = cfg.size;
+                let d = scale * size;
+                masks.set_scale(d);
+                fx.set_scale(d);
+                cards.set_scale(d);
+                ball.set_scale(d);
+                spec.set_scale(d);
+                wings.set_scale(d);
+            }
+            // panjang memperlambat waktu efek; fade hanya berlaku setelah tombol dilepas
+            let t = dt / (cfg.length * if was_down && !blocked { 1.0 } else { cfg.fade });
+            masks.update(t);
+            fx.update(t);
+            cards.update(t);
+            ball.update(t);
+            spec.update(t);
+            wings.update(t, dt);
 
             // game sering menaruh jendelanya di atas overlay, jadi naikkan lagi secara berkala
             if (visible || showing) && raised.elapsed() >= Duration::from_millis(250) {
@@ -188,6 +212,17 @@ fn main() {
                     Ev::Release(x, y) => close = menu.release(x, y).or(close),
                     Ev::Wheel(delta) => menu.scroll(delta),
                     Ev::Cancel => close = Some(false),
+                    Ev::Toggle => tray::toggle(tray_hwnd),
+                    Ev::Select(i) => {
+                        kind = i;
+                        save(kind);
+                    }
+                    Ev::Set(field, v) => settings[kind].set(field, v),
+                    Ev::Reset => {
+                        settings[kind] = config::DEFAULT;
+                        config::save(settings_path().as_deref(), &settings);
+                    }
+                    Ev::Commit => config::save(settings_path().as_deref(), &settings),
                 }
             }
             if showing {
@@ -219,6 +254,7 @@ fn main() {
 
             // Trail
             let enabled = ENABLED.load(SeqCst);
+            ui::sync(kind, enabled, settings[kind]);
             if !enabled {
                 masks.clear();
                 fx.clear();
@@ -233,7 +269,8 @@ fn main() {
             if !showing { spec.listen(enabled && kind == trails::SPECTRUM, dt); }
             if has_cursor {
                 let is_down = down(VK_LBUTTON);
-                if is_down && enabled && !down(VK_RBUTTON) && !MENU_OPEN.load(SeqCst) {
+                if is_down && !was_down { blocked = ui::on_slider(p); }
+                if is_down && !blocked && enabled && !down(VK_RBUTTON) && !MENU_OPEN.load(SeqCst) {
                     let (x, y) = (p.x as f32, p.y as f32);
                     match kind {
                         0 => masks.drag(x, y, !was_down),
@@ -247,7 +284,7 @@ fn main() {
                 was_down = is_down;
             }
 
-            match bounds(&masks, fx.points().chain(cards.points()).chain(ball.points()).chain(spec.points()).chain(wings.points()), 70.0 * scale) {
+            match bounds(&masks, fx.points().chain(cards.points()).chain(ball.points()).chain(spec.points()).chain(wings.points()), 70.0 * scale * size) {
                 Some((x, y, w, h)) => {
                     if let Some(mut pm) = Pixmap::new(w, h) {
                         masks.draw(&mut pm, x as f32, y as f32);

@@ -123,6 +123,8 @@ pub fn solid(r: u8, g: u8, b: u8, a: f32) -> Paint<'static> {
 }
 
 impl Masks {
+    pub fn set_scale(&mut self, d: f32) { self.d = d; }
+
     pub fn new(d: f32, seed: u32) -> Self {
         let tex = PNG.iter().map(|b| {
             let front = Pixmap::decode_png(b).expect("png topeng rusak");

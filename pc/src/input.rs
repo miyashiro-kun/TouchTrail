@@ -6,7 +6,7 @@ use windows_sys::Win32::{
     UI::{HiDpi::GetDpiForSystem, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
-pub enum Ev { Open(i32, i32), Press(i32), Release(i32, i32), Wheel(i32), Cancel }
+pub enum Ev { Open(i32, i32), Press(i32), Release(i32, i32), Wheel(i32), Cancel, Toggle, Select(usize), Set(usize, f32), Reset, Commit }
 
 pub static ENABLED: AtomicBool = AtomicBool::new(true);
 pub static MENU_OPEN: AtomicBool = AtomicBool::new(false);
