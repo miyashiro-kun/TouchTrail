@@ -5,6 +5,7 @@ use tiny_skia::*;
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     Graphics::Gdi::*,
+    System::Registry::*,
     System::LibraryLoader::GetModuleHandleW,
     UI::{Controls::Dialogs::*, HiDpi::GetDpiForSystem, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
@@ -18,7 +19,7 @@ const WIPE_S: f32 = 0.45; // lama transisi tab (detik)
 const START_W: f32 = 960.0;
 const START_H: f32 = 620.0;
 const MIN_W: f32 = 760.0;
-const MIN_H: f32 = 540.0;
+const MIN_H: f32 = 590.0;
 const BAR: f32 = 64.0;
 
 const BG: [u8; 3] = [0xF3, 0xF5, 0xF7];
@@ -31,7 +32,7 @@ const BONE: [u8; 3] = [0xC9, 0xCF, 0xD6];
 const RED: [u8; 3] = [0xE5, 0x48, 0x4D];
 
 #[derive(Clone, Copy, PartialEq)]
-enum Hit { Tab(usize), Min, Tray, Max, Close, Card(usize), Dot(usize), Apply, Toggle, Slider(usize), Reset }
+enum Hit { Tab(usize), Min, Tray, Max, Close, Card(usize), Dot(usize), Apply, Toggle, Slider(usize), Reset, Auto }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Press { Slider(usize), Card(usize, f32) } // Card: indeks dan x awal
@@ -43,11 +44,13 @@ struct View {
     hover: Option<Hit>, press: Option<Press>, w: f32, h: f32,
     covers: Vec<Option<Pixmap>>, logo: Option<Pixmap>,
     frame: Vec<u8>, old: Vec<u8>, since: Option<std::time::Instant>, back: bool,
+    auto: bool,
 }
 static VIEW: Mutex<View> = Mutex::new(View {
     kind: 0, enabled: true, cfg: config::DEFAULT, tab: 0, focus: 0, pos: 0.0,
     hover: None, press: None, w: START_W, h: START_H, covers: Vec::new(), logo: None,
     frame: Vec::new(), old: Vec::new(), since: None, back: false,
+    auto: false,
 });
 static WINDOW: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(null_mut());
 
@@ -56,6 +59,29 @@ fn scale() -> f32 { unsafe { GetDpiForSystem() as f32 / 96.0 } }
 
 fn cover_path(i: usize) -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("APPDATA")?).join("TouchTrail").join("sampul").join(LIST[i].0))
+}
+
+const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+
+/// true bila TouchTrail terdaftar untuk dijalankan saat pengguna masuk Windows.
+fn autostart() -> bool {
+    unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, wide(RUN_KEY).as_ptr(), wide("TouchTrail").as_ptr(),
+            RRF_RT_REG_SZ, null_mut(), null_mut(), null_mut()) == 0
+    }
+}
+
+fn set_autostart(on: bool) {
+    let (key, name) = (wide(RUN_KEY), wide("TouchTrail"));
+    unsafe {
+        if !on {
+            RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr());
+        } else if let Ok(exe) = std::env::current_exe() {
+            let command = wide(&format!("\"{}\" --tray", exe.display()));
+            RegSetKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), REG_SZ,
+                command.as_ptr().cast(), (command.len() * 2) as u32);
+        }
+    }
 }
 
 fn decode(bytes: &[u8]) -> Option<Pixmap> {
@@ -85,7 +111,7 @@ fn cards(v: &View) -> Vec<[f32; 4]> {
     widths.iter().map(|&w| { let r = [x, BAR + 32.0, w, car_h(v)]; x += w + 8.0; r }).collect()
 }
 
-fn panel(v: &View) -> [f32; 4] { let w = (v.w - 64.0).min(640.0); [(v.w - w) / 2.0, BAR + 24.0, w, 420.0] }
+fn panel(v: &View) -> [f32; 4] { let w = (v.w - 64.0).min(640.0); [(v.w - w) / 2.0, BAR + 24.0, w, 480.0] }
 
 /// Semua area yang bisa diklik; yang lebih dulu menang.
 fn zones(v: &View) -> Vec<(Hit, [f32; 4])> {
@@ -106,6 +132,7 @@ fn zones(v: &View) -> Vec<(Hit, [f32; 4])> {
         z.push((Hit::Toggle, [x + 16.0, y + 16.0, pw - 32.0, 56.0]));
         z.extend((0..3).map(|i| (Hit::Slider(i), [x + 16.0, y + 162.0 + i as f32 * 64.0, pw - 32.0, 32.0])));
         z.push((Hit::Reset, [x + pw - 200.0, y + 364.0, 180.0, 36.0]));
+        z.push((Hit::Auto, [x + 16.0, y + 412.0, pw - 32.0, 56.0]));
     }
     z
 }
@@ -132,6 +159,7 @@ pub unsafe fn create(kind: usize) {
         (v.kind, v.focus, v.pos) = (kind, kind, kind as f32);
         v.covers = (0..LIST.len()).map(|i| std::fs::read(cover_path(i)?).ok().and_then(|b| decode(&b))).collect();
         v.logo = decode(include_bytes!("../assets/icon.png"));
+        v.auto = autostart();
     }
     let instance = GetModuleHandleW(null());
     let class = wide(CLASS);
@@ -156,7 +184,9 @@ pub unsafe fn create(kind: usize) {
     let corner: i32 = 2;
     windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute(hwnd, 33, &corner as *const i32 as *const _, 4);
     WINDOW.store(hwnd, SeqCst);
-    show();
+    // dijalankan otomatis oleh Windows: langsung diam di tray
+    let hidden = std::env::args().any(|a| a == "--tray");
+    if !hidden { show(); }
 }
 
 pub unsafe fn show() {
@@ -290,6 +320,11 @@ fn shapes(v: &View, s: f32) -> Option<Pixmap> {
                 rounded(&mut pm, [tx, cy - 16.0, 52.0, 32.0], 16.0, &ink(if v.enabled { BLUE } else { BONE }, 1.0), None, s);
                 dot(&mut pm, tx + if v.enabled { 36.0 } else { 16.0 }, cy, 12.0, &ink(WHITE, 1.0), s);
             }
+            Hit::Auto => {
+                let tx = x + w - 60.0;
+                rounded(&mut pm, [tx, cy - 16.0, 52.0, 32.0], 16.0, &ink(if v.auto { BLUE } else { BONE }, 1.0), None, s);
+                dot(&mut pm, tx + if v.auto { 36.0 } else { 16.0 }, cy, 12.0, &ink(WHITE, 1.0), s);
+            }
             Hit::Slider(i) => {
                 let (a, b) = track(r);
                 let k = a + (v.cfg.get(i) - config::MIN) / (config::MAX - config::MIN) * (b - a);
@@ -323,6 +358,7 @@ fn labels(v: &View) -> Vec<Label> {
                 out.push(l(SLIDERS[i], rect, 14.0, false, GREY, LEFT));
                 out.push(l(&format!("{:.2}×", v.cfg.get(i)), rect, 14.0, true, BLUE, RIGHT));
             }
+            Hit::Auto => out.push(l("Jalankan saat Windows menyala", r, 16.0, false, INK, LEFT)),
             Hit::Reset => out.push(l("Kembalikan bawaan", r, 14.0, true, BLUE, CENTER)),
             _ => {}
         }
@@ -601,6 +637,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                         Some(Hit::Apply) if focus != kind => input::push(Ev::Select(focus)),
                         Some(Hit::Toggle) => input::push(Ev::Toggle),
                         Some(Hit::Reset) => input::push(Ev::Reset),
+                        Some(Hit::Auto) => {
+                            set_autostart(!autostart());
+                            VIEW.lock().unwrap().auto = autostart();
+                        }
                         _ => {}
                     }
                     redraw();
