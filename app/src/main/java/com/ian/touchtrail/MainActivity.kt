@@ -114,7 +114,7 @@ class MainActivity : AppCompatActivity() {
                 val p = n / 55f
                 val x = c.width * (0.15f + 0.7f * p)
                 val y = c.height * ((if (cards[front].panelOpen) 0.12f else 0.32f) + 0.07f * sin(p * 2 * PI).toFloat())
-                if (cards[front].trail == SpecialTrail.LV999) {
+                if (cards[front].trail == SpecialTrail.LV999 || cards[front].trail == SpecialTrail.ROBIN) {
                     // contoh: satu ketukan (999), lalu tahan-geser (sayap)
                     val m = step % 170
                     val q = ((m - 90) / 60f).coerceIn(0f, 1f)
@@ -649,7 +649,7 @@ class MainActivity : AppCompatActivity() {
             text = L.t("Aura kartu"); isChecked = cfg.aura; setPadding(dp(8), 0, dp(8), 0)
             setOnCheckedChangeListener { _, on -> save(cfg.copy(aura = on)) }
         }, lp())
-        else if (t != SpecialTrail.MASK && t != SpecialTrail.LV999) slider(L.t("Hue"), 0f, 359f, 1f, cfg.hue.toFloat()) { save(cfg.copy(hue = it.roundToInt())) }
+        else if (t != SpecialTrail.MASK && t != SpecialTrail.LV999 && t != SpecialTrail.ROBIN) slider(L.t("Hue"), 0f, 359f, 1f, cfg.hue.toFloat()) { save(cfg.copy(hue = it.roundToInt())) }
         slider(L.t("Panjang"), 0.5f, 2f, 0.05f, cfg.length) { save(cfg.copy(length = it)) }
         slider(L.t("Pudar"), 0.5f, 2f, 0.05f, cfg.fade) { save(cfg.copy(fade = it)) }
         val buttons = LinearLayout(this)

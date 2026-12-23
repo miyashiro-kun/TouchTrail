@@ -39,6 +39,7 @@ enum class SpecialTrail(val id: String, val title: String, val desc: String) {
     YUGIOH("yugioh", "Yu-Gi-Oh! Card Trail", "Kartu Yu-Gi-Oh! keluar satu per satu di sepanjang goresanmu dengan kilau kecil, lalu melayang pelan sambil terbalik dan berputar acak. Sisi belakang memakai punggung kartu Duel Monsters, sisi depan gambar kartu acak dari database YGOPRODeck. Tiap kartu beraura sesuai atributnya (angin, api, air, tanah, cahaya, kegelapan, Divine, Spell, Trap) berupa glow lembut dan sedikit partikel. Setelah beberapa saat kartu pecah berkeping-keping."),
     MASK("mask", "Aeon Aha", "Topeng keluar satu per satu di sepanjang goresanmu dengan sedikit konfeti merah putih, melayang sambil terbalik dan berputar, lalu pecah jadi konfeti."),
     LV999("lv999", "LV.999", "Ketuk: angka 999 muncul beruntun lalu berkedip naik seperti skor game. Tahan: sayap energi muncul di jari, geser untuk meninggalkan jejak cahaya."),
+    ROBIN("robin", "Robin", "Ketuk: not emas berkilau dan nada piano berurutan. Tahan: tongkat bersayap muncul dengan spiral paranada yang mengikuti irama musik, geser untuk menjatuhkan bulu dan not."),
     KAMEHAMEHA("kamehameha", "Kamehameha", "Sinar Kamehameha bergaya cel shading dengan nyala api biru berujung halus, pita spiral, dan petir biru yang mengikuti goresanmu.");
 
     /** Buat jejak dengan [cfg]. Ukuran lewat skala densitas; panjang, pudar, warna diterapkan di kelas dasar [Trail]. */
@@ -54,10 +55,11 @@ enum class SpecialTrail(val id: String, val title: String, val desc: String) {
             YUGIOH -> YugiohTrail(density)
             MASK -> MaskTrail(density)
             LV999 -> Lv999Trail(density)
+            ROBIN -> RobinTrail(density)
             KAMEHAMEHA -> KamehamehaTrail(density)
         }
         // Yu-Gi-Oh! dan topeng tidak punya pilihan warna: warnanya selalu asli
-        trail.configure(if (this == YUGIOH || this == MASK || this == LV999) cfg.copy(hue = 0) else cfg)
+        trail.configure(if (this == YUGIOH || this == MASK || this == LV999 || this == ROBIN) cfg.copy(hue = 0) else cfg)
         return trail
     }
 
@@ -136,6 +138,10 @@ abstract class Trail(protected val d: Float) {
     /** Jari dilepas dari layar setelah satu goresan sah. Jejak tertentu memakainya untuk memutar suara. */
     fun lift() { onLift() }
     protected open fun onLift() {}
+
+    /** Jari asli diangkat tanpa menggores layar (ketukan). Tidak dipanggil oleh contoh di kartu. */
+    fun tap() { onTap() }
+    protected open fun onTap() {}
 
     /** Hapus garis; partikel yang sudah terlanjur muncul dibiarkan padam sendiri. */
     fun clear() { strokes.clear(); releasedAt = -1L }

@@ -92,6 +92,7 @@ class TrailCanvasView(ctx: Context) : View(ctx) {
                     f.trail.end()
                     // sama seperti di Geez Launcher: "lift" (suara Paimon) hanya untuk goresan, bukan ketukan
                     if (action == MotionEvent.ACTION_UP && f.pathLen >= slop * 2f) f.trail.lift()
+                    if (action == MotionEvent.ACTION_UP && f.pathLen < slop * 2f) f.trail.tap()
                     f.trail.release(now + releaseDelayMs)
                 }
         }

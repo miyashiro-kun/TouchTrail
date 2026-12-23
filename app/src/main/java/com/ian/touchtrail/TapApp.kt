@@ -17,6 +17,7 @@ class TapApp : Application() {
         YugiohAssets.init(this)
         MaskAssets.init(this)
         Lv999Assets.init(this)
+        RobinAssets.init(this)
         DynamicColors.applyToActivitiesIfAvailable(this)
     }
 }

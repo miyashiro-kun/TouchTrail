@@ -1,0 +1,371 @@
+package com.ian.touchtrail
+
+import android.content.Context
+import android.graphics.*
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.SystemClock
+import kotlin.math.*
+
+private const val TAU = (2.0 * PI).toFloat()
+private const val PURPLE = 0xFFAA50FF.toInt()
+private const val GOLD = 0xFFFFC848.toInt()
+private const val HALO = 0xFFE4E0FF.toInt()
+
+object RobinAssets {
+    private var app: Context? = null
+    fun init(ctx: Context) { app = ctx.applicationContext }
+    private fun load(id: Int): Bitmap? = app?.let { BitmapFactory.decodeResource(it.resources, id) }
+    val root by lazy { load(R.drawable.robin_root) }
+    val body by lazy { load(R.drawable.robin_body) }
+    val wingL by lazy { load(R.drawable.robin_wing_l) }
+    val wingR by lazy { load(R.drawable.robin_wing_r) }
+}
+
+/** Piano sintetis; nada tiap ketukan berurutan, sama dengan versi PC. */
+private object RobinPiano {
+    private const val RATE = 44100
+    private const val E5 = 659.25f
+    private const val C5 = 523.25f
+    private const val F5 = 698.46f
+    private const val G5 = 783.99f
+    private val tune = floatArrayOf(
+        E5, E5, E5, C5, E5, F5, F5, E5,
+        E5, E5, E5, C5, C5, E5, E5, 493.88f,
+        E5, E5, E5, E5, F5, G5, E5,
+        987.77f, 880f, G5, E5, F5)
+    private var step = 0
+    private val tracks = HashMap<Float, AudioTrack>() // hanya disentuh di thread suara
+    private val handler by lazy { Handler(HandlerThread("robin-piano").apply { start() }.looper) }
+
+    fun prepare() { handler.post { for (f in tune) track(f) } }
+
+    fun next() {
+        val f = tune[step]
+        step = (step + 1) % tune.size
+        handler.post {
+            val t = track(f) ?: return@post
+            try { t.stop(); t.reloadStaticData(); t.play() } catch (_: Exception) { }
+        }
+    }
+
+    private fun track(f: Float): AudioTrack? = tracks[f] ?: try {
+        val pcm = ShortArray(RATE * 8 / 5) { n ->
+            val t = n / RATE.toFloat()
+            var sum = 0f
+            for ((i, amp) in floatArrayOf(1f, 0.45f, 0.25f, 0.12f, 0.07f).withIndex()) {
+                val k = i + 1f
+                val hz = f * k * sqrt(1f + 0.0004f * k * k)
+                sum += amp * exp(-t * (1.6f + 1.3f * i)) * 0.5f * (sin(TAU * hz * t) + sin(TAU * hz * 1.0015f * t))
+            }
+            val x = sum * min(t / 0.004f, 1f) * ((1.6f - t) / 0.15f).coerceIn(0f, 1f) * 0.35f
+            (x / (1f + abs(x)) * 32767f).toInt().toShort()
+        }
+        AudioTrack.Builder()
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+            .setAudioFormat(AudioFormat.Builder().setSampleRate(RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+            .setTransferMode(AudioTrack.MODE_STATIC)
+            .setBufferSizeInBytes(pcm.size * 2)
+            .build().also { it.write(pcm, 0, pcm.size); tracks[f] = it }
+    } catch (_: Exception) { null }
+}
+
+/** Ketuk: not emas dan piano. Tahan/geser: tongkat, spiral paranada, bulu dan not berjatuhan. */
+class RobinTrail(d: Float) : Trail(d) {
+    override val fadeMs = 450L
+
+    private val u = d * 0.72f // satuan ukuran, dikecilkan untuk layar HP
+
+    private class Part(val kind: Int, val x: Float, val y: Float, val vx: Float, val vy: Float,
+                       val size: Float, val phase: Float, val shape: Int) { var born = -1L }
+    private val parts = ArrayList<Part>()
+
+    private var downAt = 0L
+    private var downX = 0f
+    private var downY = 0f
+    private var x = 0f
+    private var y = 0f
+    private var dropX = 0f
+    private var dropY = 0f
+    private var moved = false
+    private var holding = false
+    private var tapped = false
+    private var shownAt = -1L
+    private val level = FloatArray(MusicLevel.BANDS)
+    private val usual = FloatArray(MusicLevel.BANDS)
+
+    private val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val image = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val path = Path()
+    private val box = RectF()
+
+    init { RobinPiano.prepare() }
+
+    override fun onAdd(x: Float, y: Float, t: Long, first: Boolean) {
+        this.x = x; this.y = y
+        if (first) {
+            downAt = SystemClock.uptimeMillis(); downX = x; downY = y; dropX = x; dropY = y
+            moved = false; holding = true; tapped = false; shownAt = -1L
+        } else if (hypot(x - downX, y - downY) > 14f * d) moved = true
+    }
+
+    override fun onEnd() {
+        if (holding && !moved && shownAt < 0L && SystemClock.uptimeMillis() - downAt < HOLD_MS) {
+            tapped = true
+            val count = 2 + (rnd() * 3).toInt()
+            for (i in 0 until count) {
+                val side = i - (count - 1) / 2f
+                add(GOLD_NOTE, downX + side * 14f * u, downY - 6f * u, side * 0.05f * u,
+                    -(0.08f + 0.08f * rnd()) * u, (4.5f + 2f * rnd()) * u)
+            }
+            sparks(downX, downY, 12, 44f)
+        }
+        holding = false
+    }
+
+    /** Hanya ketukan jari asli (bukan contoh di kartu) yang berbunyi. */
+    override fun onTap() { if (tapped) RobinPiano.next(); tapped = false }
+
+    override fun hasLive() = parts.isNotEmpty()
+
+    private fun add(kind: Int, px: Float, py: Float, vx: Float, vy: Float, size: Float) {
+        if (parts.size >= 140) parts.removeAt(0)
+        parts.add(Part(kind, px, py, vx, vy, size, rnd() * TAU, (rnd() * 3).toInt().coerceAtMost(2)))
+    }
+
+    private fun sparks(px: Float, py: Float, count: Int, spread: Float) = repeat(count) {
+        val a = rnd() * TAU
+        val r = (0.2f + 0.8f * rnd()) * spread * u
+        add(SPARK, px + cos(a) * r, py + sin(a) * r, cos(a) * 0.03f * u, sin(a) * 0.03f * u, (3f + 5f * rnd()) * u)
+    }
+
+    override fun render(c: Canvas, now: Long, dt: Long) {
+        if (shownAt < 0L && holding && head() != null && (moved || SystemClock.uptimeMillis() - downAt >= HOLD_MS)) shownAt = now
+        val alpha = fade(now)
+        if (shownAt >= 0L && strokes.isNotEmpty() && alpha > 0f) {
+            if (holding && hypot(x - dropX, y - dropY) > 24f * u) { dropX = x; dropY = y; shed() }
+            listen(dt)
+            val age = (now - shownAt).toFloat()
+            spiral(c, now, age - 350f, alpha)
+            staff(c, now, age, alpha)
+        }
+        drawParts(c, now)
+    }
+
+    private fun shed() {
+        val px = x + (rnd() - 0.5f) * 90f * u
+        val py = y + (rnd() * 60f - 20f) * u
+        add(FEATHER, px, py, (rnd() - 0.5f) * 0.08f * u, (0.01f + 0.04f * rnd()) * u, (14f + 10f * rnd()) * u)
+        sparks(px, py, 2, 26f)
+        if (rnd() < 0.45f) add(NOTE, x + (rnd() - 0.5f) * 110f * u, y + (rnd() - 0.5f) * 60f * u,
+            (rnd() - 0.5f) * 0.1f * u, (rnd() * 0.07f - 0.06f) * u, (3.5f + 1.5f * rnd()) * u)
+    }
+
+    /** Butuh sakelar musik (Equalizer) menyala; bila mati, not mengalir rata. */
+    private fun listen(dt: Long) {
+        for (b in level.indices) {
+            val heard = (MusicLevel.level(b) ?: 0f).coerceIn(0f, 1f)
+            level[b] += (heard - level[b]) * min(dt * if (heard > level[b]) 0.04f else 0.009f, 1f)
+            usual[b] += (heard - usual[b]) * min(dt * 0.002f, 1f)
+        }
+    }
+
+    private fun radius(t: Float) = 34f * u * (250f / 34f).pow(t)
+    private fun gap(t: Float) = max(radius(t) * 0.036f, 1.8f * u)
+    private fun taper(t: Float): Float {
+        val k = ((t - 0.45f) / 0.55f).coerceIn(0f, 1f)
+        return 1f - k * k * (3f - 2f * k)
+    }
+
+    private fun spiral(c: Canvas, now: Long, age: Float, alpha: Float) {
+        if (age <= 0f) return
+        val grown = 1f - (1f - (age / 1000f).coerceAtMost(1f)).pow(3)
+        val spin = -(now % (2600.0 * 2 * PI).toLong()) / 2600f
+        fun angle(t: Float) = t * 2.5f * TAU + spin
+
+        for (n in 0 until 30) {
+            val from = n / 30f
+            if (from >= grown) break
+            val to = min((n + 1) / 30f, grown)
+            val a = alpha * taper((from + to) / 2f / grown)
+            if (a <= 0.01f) continue
+            path.rewind()
+            for (line in -2..2) for (s in 0..8) {
+                val t = from + (to - from) * s / 8f
+                val r = radius(t) + line * gap(t)
+                val px = x + r * cos(angle(t))
+                val py = y + r * sin(angle(t))
+                if (s == 0) path.moveTo(px, py) else path.lineTo(px, py)
+            }
+            stroke(c, path, HALO, 0.09f * a, 8f * u)
+            stroke(c, path, HALO, 0.22f * a, 3.6f * u)
+            stroke(c, path, Color.WHITE, 0.95f * a, 1.2f * u)
+        }
+
+        for (i in 0 until 30) { // kelap-kelip
+            val t = (i * 0.618034f) % 1f
+            if (t > grown) continue
+            val shine = max(0f, sin((now % 100_000L) / (150f + (i % 7) * 35f) + i * 2.4f)).pow(3)
+            val r = radius(t) + ((i * 0.38197f) % 1f - 0.5f) * 9f * gap(t)
+            glowing(c, star, x + r * cos(angle(t)), y + r * sin(angle(t)),
+                (3f + (i % 4) * 1.4f) * u * (0.4f + 0.6f * shine), 0f, HALO, alpha * shine * max(taper(t / grown), 0.25f))
+        }
+
+        for (i in 0 until 26) { // not mengalir, naik turun mengikuti irama
+            val t = (i / 26f + (now % 22000L) / 22000f) % 1f
+            if (t > grown) continue
+            val band = i * MusicLevel.BANDS / 26
+            val hit = min(level[band] * 0.45f + max(level[band] - usual[band], 0f) * 2f, 1f)
+            val r = radius(t) + hit * gap(t) * 4.5f
+            val edge = min(t / 0.06f, (1f - t) / 0.08f).coerceIn(0f, 1f)
+            radiant(c, notes[i % 3], x + r * cos(angle(t)), y + r * sin(angle(t)), gap(t) * 0.95f * (1f + 0.35f * hit),
+                mix(PURPLE, GOLD, t), alpha * edge * max(taper(t / grown), 0.15f))
+        }
+    }
+
+    private fun popIn(age: Float): Float {
+        val k = (age / 240f).coerceIn(0f, 1f)
+        return 1f + 2.2f * (k - 1f).pow(3) + 1.2f * (k - 1f).pow(2)
+    }
+
+    private fun staff(c: Canvas, now: Long, age: Float, alpha: Float) {
+        val a = alpha * (age / 120f).coerceIn(0f, 1f)
+        val s = popIn(age) * u * 280f / 696f
+        if (a <= 0f || s <= 0f) return
+        val cy = y + sin((now % 100_000L) / 420f) * 3f * u
+
+        val r = 90f * u
+        fill.shader = RadialGradient(x, cy, r, intArrayOf(0xAAC896FF.toInt(), 0x50C896FF, 0x00C896FF),
+            floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
+        fill.color = Color.BLACK
+        fill.alpha = (255 * a).toInt()
+        c.drawCircle(x, cy, r, fill)
+        fill.shader = null
+
+        val flap = 0.5f - 0.5f * cos((now % 1400L) / 1400f * TAU) // 0 = terangkat, 1 = turun
+        c.save()
+        c.translate(x - 194f * s, cy - 215f * s)
+        c.scale(s, s)
+        c.saveLayerAlpha(0f, 0f, 400f, 400f, (255 * a).toInt())
+        layer(c, RobinAssets.root, 0f, 0f, 0f)
+        layer(c, RobinAssets.wingL, -18f * flap, 166f, 292.5f)
+        layer(c, RobinAssets.wingR, 22f * flap, 222f, 286.5f)
+        layer(c, RobinAssets.body, 0f, 0f, 0f)
+        c.restore()
+        c.restore()
+    }
+
+    private fun layer(c: Canvas, bmp: Bitmap?, turn: Float, px: Float, py: Float) {
+        if (bmp == null) return
+        c.save()
+        c.rotate(turn, px, py)
+        box.set(0f, 0f, 400f, 400f)
+        c.drawBitmap(bmp, null, box, image)
+        c.restore()
+    }
+
+    private fun stroke(c: Canvas, p: Path, color: Int, alpha: Float, width: Float) {
+        pen.color = color
+        pen.alpha = (255 * alpha.coerceIn(0f, 1f)).toInt()
+        pen.strokeWidth = width
+        c.drawPath(p, pen)
+    }
+
+    /** Bentuk bersatuan kecil, digambar dengan dua lapis pendar. */
+    private fun glowing(c: Canvas, p: Path, px: Float, py: Float, size: Float, rot: Float, color: Int, alpha: Float) {
+        if (size <= 0.05f || alpha <= 0.01f) return
+        c.save()
+        c.translate(px, py)
+        c.rotate(rot)
+        c.scale(size, size)
+        stroke(c, p, color, 0.14f * alpha, 7f * u / size)
+        stroke(c, p, color, 0.32f * alpha, 3f * u / size)
+        fill.color = mix(color, Color.WHITE, 0.45f)
+        fill.alpha = (255 * alpha.coerceIn(0f, 1f)).toInt()
+        c.drawPath(p, fill)
+        c.restore()
+    }
+
+    /** Not selalu tegak dengan pendar yang lebih kuat. */
+    private fun radiant(c: Canvas, p: Path, px: Float, py: Float, size: Float, color: Int, alpha: Float) {
+        if (size <= 0.05f || alpha <= 0.01f) return
+        c.save()
+        c.translate(px, py)
+        c.scale(size, size)
+        stroke(c, p, color, 0.08f * alpha, 16f * u / size)
+        stroke(c, p, color, 0.15f * alpha, 11f * u / size)
+        stroke(c, p, color, 0.30f * alpha, 6f * u / size)
+        c.restore()
+        glowing(c, p, px, py, size, 0f, color, alpha)
+    }
+
+    private fun drawParts(c: Canvas, now: Long) {
+        val it = parts.iterator()
+        while (it.hasNext()) {
+            val q = it.next()
+            if (q.born < 0L) q.born = now
+            val t = (now - q.born).toFloat()
+            val life = when (q.kind) { GOLD_NOTE -> 900f; FEATHER -> 1600f; NOTE -> 1300f; else -> 650f }
+            if (t >= life) { it.remove(); continue }
+            var px = q.x + q.vx * t
+            var py = q.y + q.vy * t
+            val fade = 1f - (t / life).pow(3)
+            when (q.kind) {
+                GOLD_NOTE -> {
+                    py += 0.000045f * u * t * t
+                    radiant(c, notes[q.shape], px, py, q.size * popIn(t * 1.5f), GOLD, fade)
+                }
+                NOTE -> {
+                    px += sin(t / 200f + q.phase) * 7f * u
+                    py += 0.000025f * u * t * t
+                    radiant(c, notes[q.shape], px, py, q.size, PURPLE, fade)
+                }
+                FEATHER -> {
+                    px += sin(t / 260f + q.phase) * 16f * u
+                    py += 0.000035f * u * t * t
+                    val swing = cos(t / 260f + q.phase) * 45f + if (q.phase > PI) 40f else -40f
+                    glowing(c, feather, px, py, q.size, swing, 0xFFE1E6FF.toInt(), fade * min(t / 100f, 1f))
+                }
+                else -> {
+                    val twinkle = abs(sin(t / 55f + q.phase))
+                    glowing(c, star, px, py + 0.00002f * u * t * t, q.size * (0.35f + 0.65f * twinkle), 0f,
+                        if (q.shape == 0) 0xFFFFE18C.toInt() else HALO, fade)
+                }
+            }
+        }
+    }
+
+    private companion object {
+        const val HOLD_MS = 220L
+        const val GOLD_NOTE = 0
+        const val FEATHER = 1
+        const val NOTE = 2
+        const val SPARK = 3
+
+        fun Path.head(px: Float, py: Float) = apply { addOval(px - 1.25f, py - 0.9f, px + 1.25f, py + 0.9f, Path.Direction.CW) }
+        fun Path.bar(px: Float, py: Float, w: Float, h: Float) = apply { addRect(px, py, px + w, py + h, Path.Direction.CW) }
+        fun Path.shape(vararg p: Float) = apply {
+            moveTo(p[0], p[1])
+            for (i in 2 until p.size step 2) lineTo(p[i], p[i + 1])
+            close()
+        }
+
+        val notes = listOf(
+            Path().head(0f, 0f).bar(0.8f, -5f, 0.4f, 5f),
+            Path().head(0f, 0f).bar(0.8f, -5f, 0.4f, 5f).shape(1f, -5f, 2f, -3.8f, 3f, -2.8f, 2.7f, -1.4f, 2.4f, -2.8f, 1.2f, -3.6f),
+            Path().head(-2f, 0.2f).head(2f, -0.4f).bar(-1.2f, -4.6f, 0.4f, 4.8f).bar(2.8f, -5.2f, 0.4f, 4.8f)
+                .shape(-1.2f, -5f, 3.2f, -5.6f, 3.2f, -4.5f, -1.2f, -3.9f))
+        val star = Path().shape(0f, -1f, 0.16f, -0.16f, 1f, 0f, 0.16f, 0.16f, 0f, 1f, -0.16f, 0.16f, -1f, 0f, -0.16f, -0.16f)
+        val feather = Path().apply {
+            moveTo(0f, -1f); quadTo(0.55f, -0.6f, 0.4f, 0.05f); lineTo(0.22f, 0.02f)
+            quadTo(0.38f, 0.35f, 0.08f, 0.72f); lineTo(-0.06f, 0.7f); quadTo(-0.4f, 0.45f, -0.34f, 0.12f)
+            lineTo(-0.2f, 0.1f); quadTo(-0.5f, -0.45f, 0f, -1f); close()
+        }
+    }
+}
