@@ -19,7 +19,7 @@ const OUTER: f32 = 250.0;
 const TURNS: f32 = 2.5;
 const CHUNKS: usize = 36; // potongan garis, supaya ujungnya bisa memudar halus
 const STEPS: usize = 8; // titik per potongan
-const SPIRAL_NOTES: usize = 14;
+const SPIRAL_NOTES: usize = 26;
 const JUMP: f32 = 4.5; // loncatan not terjauh, dalam jarak antar garis
 const TWINKLES: usize = 34; // kelap-kelip di sepanjang garis
 // kepakan sayap bawah; titik putar dalam piksel gambar 400x400
@@ -424,7 +424,7 @@ impl Melody {
             self.shown_at = Some(now);
             self.dropped = self.start;
         }
-        if self.holding && (head.0 - self.dropped.0).hypot(head.1 - self.dropped.1) > 60.0 * self.d {
+        if self.holding && (head.0 - self.dropped.0).hypot(head.1 - self.dropped.1) > 24.0 * self.d {
             self.dropped = head;
             self.shed(head);
         }
@@ -457,7 +457,7 @@ impl Melody {
         let size = self.rng.r(14.0, 24.0) * d;
         self.add(Kind::Feather, at, v, size);
         self.sparks(at, 2, 26.0);
-        if self.rng.f() < 0.3 {
+        if self.rng.f() < 0.45 {
             let at = (x + self.rng.r(-55.0, 55.0) * d, y + self.rng.r(-30.0, 30.0) * d);
             let v = (self.rng.r(-0.05, 0.05) * d, self.rng.r(-0.06, 0.01) * d);
             let size = self.rng.r(3.5, 5.0) * d;
