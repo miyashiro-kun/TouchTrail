@@ -12,7 +12,6 @@ import kotlin.math.*
 
 private const val TAU = (2.0 * PI).toFloat()
 private const val PURPLE = 0xFFAA50FF.toInt()
-private const val GOLD = 0xFFFFC848.toInt()
 private const val HALO = 0xFFE4E0FF.toInt()
 
 object RobinAssets {
@@ -20,6 +19,10 @@ object RobinAssets {
     fun init(ctx: Context) { app = ctx.applicationContext }
     private fun load(id: Int): Bitmap? = app?.let { BitmapFactory.decodeResource(it.resources, id) }
     val root by lazy { load(R.drawable.robin_root) }
+    val feathers by lazy { // lurus sampai sangat melengkung, pendar sudah menyatu di gambar
+        listOf(R.drawable.robin_feather_0, R.drawable.robin_feather_1,
+            R.drawable.robin_feather_2, R.drawable.robin_feather_3).map { load(it) }
+    }
     val body by lazy { load(R.drawable.robin_body) }
     val wingL by lazy { load(R.drawable.robin_wing_l) }
     val wingR by lazy { load(R.drawable.robin_wing_r) }
@@ -110,6 +113,8 @@ class RobinTrail(d: Float) : Trail(d) {
     private val path = Path()
     private val box = RectF()
 
+    private var ribbon: Ribbon? = null
+
     init { RobinPiano.prepare() }
 
     override fun onAdd(x: Float, y: Float, t: Long, first: Boolean) {
@@ -124,7 +129,8 @@ class RobinTrail(d: Float) : Trail(d) {
         if (holding && !moved && shownAt < 0L && SystemClock.uptimeMillis() - downAt < HOLD_MS) {
             tapped = true
             parts.removeAll { it.kind == EMBLEM } // satu lambang saja saat diketuk beruntun
-            add(EMBLEM, downX, downY, 0f, 0f, 190f * u)
+            ribbon = Ribbon(u) // pita baru untuk tiap ketukan
+            add(EMBLEM, downX, downY, 0f, 0f, 114f * u) // 40% lebih kecil dari 190
             val count = 2 + (rnd() * 3).toInt()
             for (i in 0 until count) {
                 val side = i - (count - 1) / 2f
@@ -232,7 +238,7 @@ class RobinTrail(d: Float) : Trail(d) {
             val r = radius(t) + hit * gap(t) * 4.5f
             val edge = min(t / 0.06f, (1f - t) / 0.08f).coerceIn(0f, 1f)
             radiant(c, notes[i % 3], x + r * cos(angle(t)), y + r * sin(angle(t)), gap(t) * 0.95f * (1f + 0.35f * hit),
-                mix(PURPLE, GOLD, t), alpha * edge * max(taper(t / grown), 0.15f))
+                Color.WHITE, alpha * edge * max(taper(t / grown), 0.15f))
         }
     }
 
@@ -317,6 +323,19 @@ class RobinTrail(d: Float) : Trail(d) {
         val alpha = min(t / 80f, (EMBLEM_MS - t) / 350f).coerceIn(0f, 1f)
         val s = popIn(t) * size / 512f
         if (alpha <= 0f || s <= 0f) return
+        // pita digambar dulu supaya berada di belakang lambang; selalu menjuntai dari bawah lingkaran
+        ribbon?.let {
+            c.save()
+            c.translate(px, py + 90f * s)
+            c.scale(popIn(t), popIn(t))
+            it.step(t)
+            it.draw(c, alpha)
+            c.restore()
+        }
+        c.save()
+        c.translate(px, py)
+        c.rotate(EMBLEM_TILT)
+        c.translate(-px, -py)
         c.save()
         c.translate(px - 271f * s, py - 246f * s) // (271, 246) = pusat lingkaran pada gambar
         c.scale(s, s)
@@ -326,6 +345,7 @@ class RobinTrail(d: Float) : Trail(d) {
         part(c, RobinAssets.chainR, sway(308.75f, 343f, 360f, 297.25f, 0.2f * sin(t / 170f + 1.7f)))
         part(c, RobinAssets.starR, swing.apply { setRotate(12f * sin(t / 200f), 372.5f, 283f) })
         part(c, RobinAssets.starS, swing.apply { setRotate(12f * sin(t / 200f + 2f), 303.75f, 347.25f) })
+        c.restore()
         c.restore()
         c.restore()
     }
@@ -356,6 +376,21 @@ class RobinTrail(d: Float) : Trail(d) {
         c.restore()
     }
 
+    /** Bulu bergambar: bentuk dipilih acak per bulu, dan sedikit berputar pipih saat melayang. */
+    private fun feather(c: Canvas, q: Part, px: Float, py: Float, turn: Float, t: Float, alpha: Float) {
+        val bmp = RobinAssets.feathers[(q.phase / TAU * 4f).toInt().coerceIn(0, 3)] ?: return
+        val half = q.size * 1.28f
+        c.save()
+        c.translate(px, py)
+        c.rotate(turn)
+        c.scale(0.7f + 0.3f * cos(t / 170f + q.phase * 3f), 1f)
+        box.set(-half, -half, half, half)
+        image.alpha = (255 * alpha.coerceIn(0f, 1f)).toInt()
+        c.drawBitmap(bmp, null, box, image)
+        image.alpha = 255
+        c.restore()
+    }
+
     private fun drawParts(c: Canvas, now: Long) {
         val it = parts.iterator()
         while (it.hasNext()) {
@@ -371,7 +406,7 @@ class RobinTrail(d: Float) : Trail(d) {
                 EMBLEM -> emblem(c, q.x, q.y, q.size, t)
                 GOLD_NOTE -> {
                     py += 0.000045f * u * t * t
-                    radiant(c, notes[q.shape], px, py, q.size * popIn(t * 1.5f), GOLD, fade)
+                    radiant(c, notes[q.shape], px, py, q.size * popIn(t * 1.5f), Color.WHITE, fade)
                 }
                 NOTE -> {
                     px += sin(t / 200f + q.phase) * 7f * u
@@ -382,12 +417,12 @@ class RobinTrail(d: Float) : Trail(d) {
                     px += sin(t / 260f + q.phase) * 16f * u
                     py += 0.000035f * u * t * t
                     val swing = cos(t / 260f + q.phase) * 45f + if (q.phase > PI) 40f else -40f
-                    glowing(c, feather, px, py, q.size, swing, 0xFFE1E6FF.toInt(), fade * min(t / 100f, 1f))
+                    feather(c, q, px, py, swing, t, fade * min(t / 100f, 1f))
                 }
                 else -> {
                     val twinkle = abs(sin(t / 55f + q.phase))
                     glowing(c, star, px, py + 0.00002f * u * t * t, q.size * (0.35f + 0.65f * twinkle), 0f,
-                        if (q.shape == 0) 0xFFFFE18C.toInt() else HALO, fade)
+                        Color.WHITE, fade)
                 }
             }
         }
@@ -401,6 +436,7 @@ class RobinTrail(d: Float) : Trail(d) {
         const val SPARK = 3
         const val EMBLEM = 4
         const val EMBLEM_MS = 1100f
+        const val EMBLEM_TILT = 30f // derajat, searah jarum jam
 
         fun Path.head(px: Float, py: Float) = apply { addOval(px - 1.25f, py - 0.9f, px + 1.25f, py + 0.9f, Path.Direction.CW) }
         fun Path.bar(px: Float, py: Float, w: Float, h: Float) = apply { addRect(px, py, px + w, py + h, Path.Direction.CW) }
@@ -416,10 +452,128 @@ class RobinTrail(d: Float) : Trail(d) {
             Path().head(-2f, 0.2f).head(2f, -0.4f).bar(-1.2f, -4.6f, 0.4f, 4.8f).bar(2.8f, -5.2f, 0.4f, 4.8f)
                 .shape(-1.2f, -5f, 3.2f, -5.6f, 3.2f, -4.5f, -1.2f, -3.9f))
         val star = Path().shape(0f, -1f, 0.16f, -0.16f, 1f, 0f, 0.16f, 0.16f, 0f, 1f, -0.16f, 0.16f, -1f, 0f, -0.16f, -0.16f)
-        val feather = Path().apply {
-            moveTo(0f, -1f); quadTo(0.55f, -0.6f, 0.4f, 0.05f); lineTo(0.22f, 0.02f)
-            quadTo(0.38f, 0.35f, 0.08f, 0.72f); lineTo(-0.06f, 0.7f); quadTo(-0.4f, 0.45f, -0.34f, 0.12f)
-            lineTo(-0.2f, 0.1f); quadTo(-0.5f, -0.45f, 0f, -1f); close()
+    }
+}
+
+/**
+ * Pita kain: rantai titik di garis tengah dengan integrasi Verlet. Titik teratas dijepit di bawah
+ * lambang, sisanya jatuh oleh gravitasi dan tertiup angin yang merambat sehingga melengkung dan berkibar.
+ * Lebar pita dihitung tegak lurus terhadap rantai. Koordinat relatif terhadap titik jepit.
+ */
+private class Ribbon(private val u: Float) {
+    private val seg = 104f * u / (N - 1)
+    // mulai terayun ke kiri, sehingga mengibas ke kanan saat muncul
+    private val x = FloatArray(N) { -sin(SWING) * seg * it }
+    private val y = FloatArray(N) { cos(SWING) * seg * it }
+    private val ox = x.copyOf()
+    private val oy = y.copyOf()
+    private var time = 0f
+
+    /** Majukan simulasi sampai waktu [t] (ms) dengan langkah tetap. */
+    fun step(t: Float) {
+        while (time + DT <= t) {
+            time += DT
+            val g = 0.004f * u * DT * DT
+            for (i in 1 until N) {
+                val wind = 0.45f + 0.7f * sin(time / 90f - i * 0.8f)
+                val vx = (x[i] - ox[i]) * 0.97f
+                val vy = (y[i] - oy[i]) * 0.97f
+                ox[i] = x[i]
+                oy[i] = y[i]
+                x[i] += vx + g * wind
+                y[i] += vy + g
+            }
+            repeat(6) {
+                for (i in 0 until N - 1) link(i, i + 1, seg, 1f)
+                for (i in 0 until N - 2) link(i, i + 2, seg * 2f, 0.04f) // tahanan tekuk, lembut
+            }
         }
+    }
+
+    private fun link(a: Int, b: Int, rest: Float, stiff: Float) {
+        val dx = x[b] - x[a]
+        val dy = y[b] - y[a]
+        val len = hypot(dx, dy)
+        if (len < 0.001f) return
+        val wa = if (a == 0) 0f else 1f
+        val k = stiff * (len - rest) / len / (wa + 1f)
+        x[a] += dx * k * wa
+        y[a] += dy * k * wa
+        x[b] -= dx * k
+        y[b] -= dy * k
+    }
+
+    private val path = Path()
+    private val cloth = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = LinearGradient(0f, 0f, 30f * u, 100f * u,
+            intArrayOf(0xFF2A1A63.toInt(), 0xFF4A45B8.toInt(), 0xFF22147A.toInt()), null, Shader.TileMode.CLAMP)
+    }
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND
+    }
+    private val silver = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    /** Garis menurun pada posisi melintang [f] (0 = tepi kiri, 1 = tepi kanan). */
+    private fun column(f: Float, reverse: Boolean, move: Boolean) {
+        for (j in 0 until N) {
+            val i = if (reverse) N - 1 - j else j
+            val a = max(i - 1, 0)
+            val b = min(i + 1, N - 1)
+            var tx = x[b] - x[a]
+            var ty = y[b] - y[a]
+            val len = max(hypot(tx, ty), 0.001f)
+            tx /= len
+            ty /= len
+            val side = f - 0.5f
+            val across = -side * (16f + 18f * i / (N - 1f)) * u
+            val slant = if (i == N - 1) f * 16f * u else 0f // ujung miring
+            val px = x[i] + ty * across + tx * slant
+            val py = y[i] - tx * across + ty * slant
+            if (move && j == 0) path.moveTo(px, py) else path.lineTo(px, py)
+        }
+    }
+
+    fun draw(c: Canvas, alpha: Float) {
+        val a = (255 * alpha).toInt()
+        path.rewind()
+        column(0f, reverse = false, move = true)
+        column(1f, reverse = true, move = false)
+        path.close()
+        cloth.alpha = a
+        c.drawPath(path, cloth)
+        line.color = 0xFF160A45.toInt()
+        line.alpha = a
+        line.strokeWidth = 1.6f * u
+        c.drawPath(path, line)
+
+        line.color = 0xFFE6CF9A.toInt()
+        line.alpha = a
+        line.strokeWidth = 1.1f * u
+        for (f in floatArrayOf(0.16f, 0.5f, 0.84f)) {
+            path.rewind()
+            column(f, reverse = false, move = true)
+            c.drawPath(path, line)
+        }
+
+        // bintang perak delapan ujung, ikut bergerak bersama kain
+        path.rewind()
+        for (i in 0 until 16) {
+            val rad = u * when { i % 2 == 1 -> 2f; i % 4 == 0 -> 9f; else -> 5.5f }
+            val ang = i * TAU / 16f
+            val px = x[STAR] + rad * sin(ang)
+            val py = y[STAR] - rad * cos(ang)
+            if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+        }
+        path.close()
+        silver.color = 0xFFE9E6F5.toInt()
+        silver.alpha = a
+        c.drawPath(path, silver)
+    }
+
+    private companion object {
+        const val N = 11
+        const val STAR = 3
+        const val DT = 8f
+        const val SWING = 0.7f // radian
     }
 }
