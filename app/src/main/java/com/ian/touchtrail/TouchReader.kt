@@ -43,8 +43,19 @@ class TouchReader(
         val lastX = IntArray(MAX_SLOTS)
         val lastY = IntArray(MAX_SLOTS)
         var mtSeen = false
-        var btn = false; var lgDown = false
+        var btn = false
+        var btnSawUp = false                      // penanda baru saja menerima BTN_TOUCH UP
+        var lgDown = false
         var lx = 0; var ly = 0
+
+        fun resetSlots() {
+            slot = 0
+            tid.fill(-1)
+            shown.fill(-1)
+            btn = false
+            btnSawUp = false
+            lgDown = false
+        }
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -70,7 +81,7 @@ class TouchReader(
 
     private fun loop() {
         var backoff = 1500L
-        var devs: List<Info> = emptyList()   // diingat, supaya sambung ulang tidak perlu deteksi lagi
+        var devs: List<Info> = emptyList()
         var lost = ""
         while (!stopped) {
             if (devs.isEmpty()) devs = detect()
@@ -98,7 +109,6 @@ class TouchReader(
                 val via = if (Privileged.shizukuGranted()) "Shizuku." else if (Adb.paired) "ADB." else "root."
                 lost = "Terputus: $via $error $lastOther"
                 status("$lost Mencoba lagi...")
-                // putus terlalu cepat: daftar perangkat mungkin sudah berubah, deteksi ulang
                 if (SystemClock.uptimeMillis() - began < 2000L) {
                     devs = emptyList()
                     backoff = (backoff * 2).coerceAtMost(12000L)
@@ -147,7 +157,6 @@ class TouchReader(
         val usable = all.filter { it.usable && it.path.startsWith("/dev/") }
         val direct = usable.filter { it.direct }
         if (direct.isNotEmpty()) return direct
-        // kernel yang tidak melaporkan INPUT_PROP_DIRECT: ambil yang punya sumbu multitouch, buang pena/mouse/touchpad
         val skip = Regex("(?i)pen|stylus|mouse|touchpad|keyboard|uinput|virtual")
         return usable.filter { it.mtX != null && !skip.containsMatchIn(it.name) }
     }
@@ -156,7 +165,7 @@ class TouchReader(
 
     private val lineRe = Regex("""^(?:\[\s*[\d.]+\]\s*)?(?:(/dev/\S+?):\s+)?(EV_[A-Z]+)\s+(\S+)\s+(\S+)\s*$""")
 
-    private var lastOther = ""   // baris terakhir yang bukan event (biasanya pesan error)
+    private var lastOther = ""
 
     private fun read(p: Process, infos: List<Info>) {
         val byPath = infos.mapIndexed { i, info -> info.path to Dev(info, i * MAX_SLOTS) }.toMap()
@@ -171,25 +180,58 @@ class TouchReader(
         }
     }
 
-    private fun hex(s: String): Int = try { s.toLong(16).toInt() } catch (_: Throwable) { 0 }
+    private fun hex(s: String): Int = try {
+        val clean = s.trim()
+        if (clean == "-1" || clean.equals("ffffffff", ignoreCase = true)) -1
+        else clean.toLong(16).toInt()
+    } catch (_: Throwable) { 0 }
 
     private fun handle(d: Dev, type: String, code: String, value: String) {
         when (type) {
             "EV_ABS" -> when (code) {
                 "ABS_MT_SLOT" -> d.slot = hex(value).coerceIn(0, MAX_SLOTS - 1)
-                "ABS_MT_TRACKING_ID" -> { d.mtSeen = true; d.tid[d.slot] = hex(value) }
+                "ABS_MT_TRACKING_ID" -> {
+                    d.mtSeen = true
+                    d.tid[d.slot] = hex(value)
+                }
                 "ABS_MT_POSITION_X" -> d.sx[d.slot] = hex(value)
                 "ABS_MT_POSITION_Y" -> d.sy[d.slot] = hex(value)
                 "ABS_X" -> d.lx = hex(value)
                 "ABS_Y" -> d.ly = hex(value)
             }
-            "EV_KEY" -> if (code == "BTN_TOUCH") d.btn = value == "DOWN" || value == "00000001"
-            "EV_SYN" -> if (code == "SYN_REPORT") flush(d)
+            "EV_KEY" -> if (code == "BTN_TOUCH") {
+                val isDown = value == "DOWN" || value == "00000001"
+                if (d.btn && !isDown) d.btnSawUp = true
+                d.btn = isDown
+            }
+            "EV_SYN" -> when (code) {
+                "SYN_DROPPED" -> {
+                    // Buffer kernel sempat penuh / ada event terlewat saat multi-touch:
+                    // bersihkan semua slot agar tidak ada tap-hold nyangkut selamanya.
+                    d.resetSlots()
+                    main.post { onTouch(MotionEvent.ACTION_CANCEL, -1, 0f, 0f) }
+                }
+                "SYN_REPORT" -> flush(d)
+            }
         }
     }
 
     private fun flush(d: Dev) {
         if (d.mtSeen) {
+            // Pengaman: jika kernel mengirim BTN_TOUCH UP (semua jari sudah lepas),
+            // paksa lepas semua slot yang masih nyangkut.
+            if (d.btnSawUp) {
+                d.btnSawUp = false
+                for (s in 0 until MAX_SLOTS) {
+                    if (d.shown[s] != -1) {
+                        emit(MotionEvent.ACTION_UP, d.base + s, d, d.lastX[s], d.lastY[s], true)
+                    }
+                    d.tid[s] = -1
+                    d.shown[s] = -1
+                }
+                return
+            }
+
             for (s in 0 until MAX_SLOTS) {
                 val now = d.tid[s]
                 val before = d.shown[s]
@@ -219,6 +261,7 @@ class TouchReader(
                 d.lgDown = false
                 emit(MotionEvent.ACTION_UP, d.base, d, d.lastX[0], d.lastY[0], false)
             }
+            d.btnSawUp = false
         }
     }
 
