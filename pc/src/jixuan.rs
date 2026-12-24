@@ -37,7 +37,7 @@ pub struct JiXuan {
     pub amount: f32,
     pub speed: f32,
     bird: Pixmap,
-    aura: Pixmap,
+    auras: Vec<Pixmap>, // 4 frame lidah api
     gold: Pixmap,
     flapped: Pixmap, // burung yang sudah ditekuk untuk frame ini
     cycle: f32,      // fase kepakan 0..1
@@ -90,7 +90,7 @@ impl JiXuan {
             d, now: (seed % 1000) as f32, // fase kepakan awal
             amount: 1.0, speed: 1.0,
             bird: frames(include_bytes!("../assets/jixuan_bird.webp"), 1, 1).remove(0),
-            aura: frames(include_bytes!("../assets/jixuan_aura.webp"), 1, 1).remove(0),
+            auras: frames(include_bytes!("../assets/jixuan_aura.webp"), 2, 2),
             gold: frames(include_bytes!("../assets/jixuan_gold.webp"), 1, 1).remove(0),
             flapped: Pixmap::new(FW, FH).unwrap(),
             cycle: 0.0, hold_at: None, hold_age: -1.0, hold_fade: 1.0, spawn_in: 0.0, sucked: Vec::new(),
@@ -289,8 +289,9 @@ impl JiXuan {
         let wave = |ms: f32| (self.now / ms * TAU).sin();
         let mut flat = Pixmap::new(FW, FH).unwrap();
         let one = Transform::identity(); // aura dan emas sudah 480x460
-        blit(&mut flat, &self.aura, 0.5, Transform::from_translate(3.0 * wave(900.0), 0.0));
-        blit(&mut flat, &self.aura, 1.0, one);
+        let frame = (self.now / 90.0) as usize % 4; // lidah api berganti tiap 90 ms
+        blit(&mut flat, &self.auras[(frame + 2) % 4], 0.5, Transform::from_translate(3.0 * wave(900.0), 0.0));
+        blit(&mut flat, &self.auras[frame], 1.0, one);
         blit(&mut flat, &self.bird, 1.0, Transform::from_scale(0.5, 0.5));
         blit(&mut flat, &self.gold, 0.5 + 0.2 * wave(1100.0), one);
 
