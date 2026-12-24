@@ -162,7 +162,7 @@ class RobinTrail(d: Float) : Trail(d) {
         if (shownAt < 0L && holding && head() != null && (moved || SystemClock.uptimeMillis() - downAt >= HOLD_MS)) shownAt = now
         val alpha = fade(now)
         if (shownAt >= 0L && strokes.isNotEmpty() && alpha > 0f) {
-            if (holding && hypot(x - dropX, y - dropY) > 24f * u) { dropX = x; dropY = y; shed() }
+            if (holding && hypot(x - dropX, y - dropY) > 60f * u) { dropX = x; dropY = y; shed() }
             listen(dt)
             val age = (now - shownAt).toFloat()
             spiral(c, now, age - 350f, alpha)
@@ -176,7 +176,7 @@ class RobinTrail(d: Float) : Trail(d) {
         val py = y + (rnd() * 60f - 20f) * u
         add(FEATHER, px, py, (rnd() - 0.5f) * 0.08f * u, (0.01f + 0.04f * rnd()) * u, (14f + 10f * rnd()) * u)
         sparks(px, py, 2, 26f)
-        if (rnd() < 0.45f) add(NOTE, x + (rnd() - 0.5f) * 110f * u, y + (rnd() - 0.5f) * 60f * u,
+        if (rnd() < 0.3f) add(NOTE, x + (rnd() - 0.5f) * 110f * u, y + (rnd() - 0.5f) * 60f * u,
             (rnd() - 0.5f) * 0.1f * u, (rnd() * 0.07f - 0.06f) * u, (3.5f + 1.5f * rnd()) * u)
     }
 
@@ -230,10 +230,10 @@ class RobinTrail(d: Float) : Trail(d) {
                 (3f + (i % 4) * 1.4f) * u * (0.4f + 0.6f * shine), 0f, HALO, alpha * shine * max(taper(t / grown), 0.25f))
         }
 
-        for (i in 0 until 26) { // not mengalir, naik turun mengikuti irama
-            val t = (i / 26f + (now % 22000L) / 22000f) % 1f
+        for (i in 0 until 14) { // not mengalir, naik turun mengikuti irama
+            val t = (i / 14f + (now % 22000L) / 22000f) % 1f
             if (t > grown) continue
-            val band = i * MusicLevel.BANDS / 26
+            val band = i * MusicLevel.BANDS / 14
             val hit = min(level[band] * 0.45f + max(level[band] - usual[band], 0f) * 2f, 1f)
             val r = radius(t) + hit * gap(t) * 4.5f
             val edge = min(t / 0.06f, (1f - t) / 0.08f).coerceIn(0f, 1f)
