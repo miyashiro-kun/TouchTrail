@@ -11,8 +11,12 @@ const FLAP_MS: f32 = 1200.0; // satu kepakan pada kecepatan 1x
 const COLS: usize = 32; // kisi penekuk sayap
 const ROWS: usize = 20;
 const HOLD_MS: f32 = 220.0;
+const ARMS: i32 = 3; // lengkungan spiral
 const SUCK_MS: f32 = 800.0;
 const EMERGE_MS: f32 = 1600.0;
+const DARK: [u8; 3] = [10, 7, 2];
+const GOLD: [u8; 3] = [238, 176, 38];
+const SHINE: [u8; 3] = [255, 240, 180];
 const FADE_MS: f32 = 450.0;
 const WINGSPAN: f32 = 240.0; // lebar burung di layar (dp)
 /// Ukuran satu frame, dan titik tengah badan di dalamnya.
@@ -43,6 +47,7 @@ pub struct JiXuan {
     spawn_in: f32,
     sucked: Vec<(f32, f32, f32)>, // sudut, ukuran, umur
     big: Pixmap,
+    seed: [f32; 3], // bentuk spiral, diacak tiap hold
     pressed: bool,
     holding: bool,
     start: P,
@@ -89,6 +94,7 @@ impl JiXuan {
             gold: frames(include_bytes!("../assets/jixuan_gold.webp"), 1, 1).remove(0),
             flapped: Pixmap::new(FW, FH).unwrap(),
             cycle: 0.0, hold_at: None, hold_age: -1.0, hold_fade: 1.0, spawn_in: 0.0, sucked: Vec::new(),
+            seed: [0.0; 3],
             big: frames(include_bytes!("../assets/jixuan_talisman_big.webp"), 1, 1).remove(0),
             pressed: false, holding: false, start: (0.0, 0.0), head: (0.0, 0.0),
             shown_at: None, released_at: None, heading: 0.0, target: 0.0,
@@ -118,6 +124,7 @@ impl JiXuan {
             (self.hold_at, self.hold_age, self.hold_fade) = (Some(self.now), -1.0, 1.0);
             self.spawn_in = 0.0;
             self.sucked.clear();
+            self.seed = [self.rng.r(0.0, TAU), self.rng.r(0.0, TAU), self.rng.r(0.0, TAU)];
         }
         self.head = (x, y);
         if (x - self.start.0).hypot(y - self.start.1) > 14.0 * self.d { self.hold_at = None; }
@@ -351,36 +358,39 @@ impl JiXuan {
             p.anti_alias = true;
             p
         };
-        for (radius, a) in [(70.0, 45.0), (50.0, 70.0), (30.0, 110.0)] {
-            if let Some(c) = PathBuilder::from_circle(cx, cy, radius * d) {
-                pm.fill_path(&c, &ink(255, 205, 90, a), FillRule::Winding, Transform::identity(), None);
-            }
-        }
-        let spin = self.hold_age * 0.0045;
-        for k in 0..6 {
-            let mut prev = (0.0, 0.0);
-            for i in 0..17 {
-                let f = i as f32 / 16.0; // 0 = luar, 1 = pusat
-                let r = (125.0 - 115.0 * f) * d * (1.0 - 0.12 * born);
-                let a = k as f32 * TAU / 6.0 + spin + f * 3.6;
-                let q = (cx + a.cos() * r, cy + a.sin() * r);
-                let w = (f * 3.1416).sin() * d;
-                if i > 0 {
-                    let mut pb = PathBuilder::new();
-                    pb.move_to(prev.0, prev.1);
-                    pb.line_to(q.0, q.1);
-                    if let Some(path) = pb.finish() {
-                        let black = k % 2 == 0;
-                        let base = if black { ink(12, 9, 4, 230.0) } else { ink(224, 165, 38, 230.0) };
-                        for (paint, width) in [(base, if black { 15.0 } else { 9.0 }), (ink(255, 224, 138, 200.0), 2.2)] {
-                            let stroke = Stroke { width: (w * width).max(0.5), line_cap: LineCap::Round, ..Default::default() };
-                            pm.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
-                        }
-                    }
+        // satu lengkungan spiral cair: lima garis seperti paranada Robin, emas dibalut glow hitam
+        let t = self.hold_age / 1000.0;
+        let unit = d * (1.0 - 0.12 * born);
+        let mut strand = |arm: i32, line: i32, width: f32, [r, g, b]: [u8; 3], strength: f32| {
+            let [s1, s2, s3] = self.seed;
+            // tiap lengan punya gelombang sendiri
+            let (s1, s2, s3) = (s1 + arm as f32 * 2.3, s2 + arm as f32 * 4.1, s3 + arm as f32 * 1.7);
+            let turn = arm as f32 * TAU / ARMS as f32;
+            for n in 0..24 {
+                let mid = (n as f32 + 0.5) / 24.0;
+                let k = ((mid - 0.5) / 0.5).clamp(0.0, 1.0); // ekor luar memudar
+                let thin = (1.0 - k * k * (3.0 - 2.0 * k)) * (mid / 0.12).min(1.0); // ujung meruncing, tetap pekat
+                if thin <= 0.05 { continue; }
+                let stroke = Stroke { width: width * thin * d, line_cap: LineCap::Round, ..Default::default() };
+                let mut pb = PathBuilder::new();
+                for j in 0..7 {
+                    let f = (n as f32 + j as f32 / 6.0) / 24.0;
+                    let angle = turn + f * 7.2257 - t * 2.4 + 0.22 * (f * 5.0 + t * 1.6 + s3).sin();
+                    let mut rad = 26.0 * (155.0f32 / 26.0).powf(f)
+                        * (1.0 + 0.17 * (f * 7.0 - t * 2.1 + s1).sin() + 0.09 * (f * 13.0 + t * 3.2 + s2).sin());
+                    rad += line as f32 * 5.5 * (0.4 + f) * (1.0 + 0.6 * (f * 9.0 - t * 2.7 + line as f32 * 0.8 + s2).sin());
+                    let (x, y) = (cx + angle.cos() * rad * unit, cy + angle.sin() * rad * unit);
+                    if j == 0 { pb.move_to(x, y) } else { pb.line_to(x, y) }
                 }
-                prev = q;
+                if let Some(path) = pb.finish() {
+                    pm.stroke_path(&path, &ink(r, g, b, 255.0 * strength), &stroke, Transform::identity(), None);
+                }
             }
-        }
+        };
+        for arm in 0..ARMS { strand(arm, 0, 18.0, DARK, 1.0); }
+        for arm in 0..ARMS { for l in -1..=1 { strand(arm, l, 4.5, DARK, 1.0); } }
+        for arm in 0..ARMS { for l in -1..=1 { strand(arm, l, if l == 0 { 3.0 } else { 1.4 }, GOLD, 1.0); } }
+        for arm in 0..ARMS { strand(arm, 0, 1.0, SHINE, 1.0); }
         for &(angle, size, age) in &self.sucked {
             let f = age / SUCK_MS;
             let r = 130.0 * d * (1.0 - f * f);
@@ -393,7 +403,6 @@ impl JiXuan {
             blit(pm, &self.talisman[0], alpha * (f * 6.0).min(1.0), ts);
         }
         if born <= 0.0 { return; }
-        let t = self.hold_age / 1000.0;
         let pop = 1.0 - (1.0 - born) * (1.0 - born) + 0.15 * (born * 3.1416).sin();
         let base = Transform::from_translate(cx, cy + (t * 3.0).sin() * 4.0 * d).pre_scale(pop * d, pop * d);
         for k in 0..8usize {
