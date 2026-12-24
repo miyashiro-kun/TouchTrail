@@ -19,7 +19,7 @@ const OUTER: f32 = 250.0;
 const TURNS: f32 = 2.5;
 const CHUNKS: usize = 36; // potongan garis, supaya ujungnya bisa memudar halus
 const STEPS: usize = 8; // titik per potongan
-const SPIRAL_NOTES: usize = 26;
+const SPIRAL_NOTES: usize = 14;
 const JUMP: f32 = 4.5; // loncatan not terjauh, dalam jarak antar garis
 const TWINKLES: usize = 34; // kelap-kelip di sepanjang garis
 // kepakan sayap bawah; titik putar dalam piksel gambar 400x400
@@ -34,10 +34,16 @@ const FEATHER_MS: f32 = 1600.0;
 const DROP_MS: f32 = 1300.0;
 const SPARK_MS: f32 = 650.0;
 const EMBLEM_MS: f32 = 1100.0;
+const EMBLEM_SIZE: f32 = 114.0; // 40% lebih kecil dari 190
+const EMBLEM_TILT: f32 = 30.0; // derajat, searah jarum jam
+// pita di bawah lambang
+const RIB_N: usize = 11; // titik di garis tengah
+const RIB_STAR: usize = 3; // titik tempat bintang perak
+const RIB_DT: f32 = 8.0; // langkah simulasi, milidetik
+const RIB_SWING: f32 = 0.7; // ayunan awal, radian
 const MAX_PARTS: usize = 160;
 
 const PURPLE: Rgb = [170, 80, 255];
-const GOLD: Rgb = [255, 200, 72];
 const WHITE: Rgb = [255, 255, 255];
 const HALO: Rgb = [228, 224, 255]; // pendar putih kebiruan
 /// Nada tiap klik, berurutan lalu diulang: melodi tangan kanan dari dua potongan partitur.
@@ -69,6 +75,113 @@ fn position(q: &Part, t: f32, d: f32) -> P {
     }
 }
 
+/// Pita kain: rantai titik di garis tengah dengan integrasi Verlet. Titik teratas dijepit di bawah
+/// lambang, sisanya jatuh oleh gravitasi dan tertiup angin yang merambat. Koordinat relatif terhadap jepitan.
+struct Ribbon {
+    d: f32,
+    p: [P; RIB_N],
+    old: [P; RIB_N],
+    time: f32,
+}
+
+impl Ribbon {
+    fn new(d: f32) -> Self {
+        let seg = 104.0 * d / (RIB_N - 1) as f32;
+        // mulai terayun ke kiri, sehingga mengibas ke kanan saat muncul
+        let p: [P; RIB_N] = std::array::from_fn(|i| (-RIB_SWING.sin() * seg * i as f32, RIB_SWING.cos() * seg * i as f32));
+        Ribbon { d, p, old: p, time: 0.0 }
+    }
+
+    /// Majukan simulasi sampai waktu `t` (ms) dengan langkah tetap.
+    fn step(&mut self, t: f32) {
+        let seg = 104.0 * self.d / (RIB_N - 1) as f32;
+        while self.time + RIB_DT <= t {
+            self.time += RIB_DT;
+            let g = 0.004 * self.d * RIB_DT * RIB_DT;
+            for i in 1..RIB_N {
+                let wind = 0.45 + 0.7 * (self.time / 90.0 - i as f32 * 0.8).sin();
+                let (at, old) = (self.p[i], self.old[i]);
+                self.old[i] = at;
+                self.p[i] = (at.0 + (at.0 - old.0) * 0.97 + g * wind, at.1 + (at.1 - old.1) * 0.97 + g);
+            }
+            for _ in 0..6 {
+                for i in 0..RIB_N - 1 { self.link(i, i + 1, seg, 1.0); }
+                for i in 0..RIB_N - 2 { self.link(i, i + 2, seg * 2.0, 0.04); } // tahanan tekuk, lembut
+            }
+        }
+    }
+
+    fn link(&mut self, a: usize, b: usize, rest: f32, stiff: f32) {
+        let (dx, dy) = (self.p[b].0 - self.p[a].0, self.p[b].1 - self.p[a].1);
+        let len = dx.hypot(dy);
+        if len < 0.001 { return; }
+        let wa = if a == 0 { 0.0 } else { 1.0 };
+        let k = stiff * (len - rest) / len / (wa + 1.0);
+        self.p[a].0 += dx * k * wa;
+        self.p[a].1 += dy * k * wa;
+        self.p[b].0 -= dx * k;
+        self.p[b].1 -= dy * k;
+    }
+
+    /// Garis menurun pada posisi melintang `f` (0 = tepi kiri, 1 = tepi kanan).
+    fn column(&self, f: f32) -> [P; RIB_N] {
+        std::array::from_fn(|i| {
+            let (a, b) = (self.p[i.saturating_sub(1)], self.p[(i + 1).min(RIB_N - 1)]);
+            let len = (b.0 - a.0).hypot(b.1 - a.1).max(0.001);
+            let (tx, ty) = ((b.0 - a.0) / len, (b.1 - a.1) / len);
+            let across = -(f - 0.5) * (16.0 + 18.0 * i as f32 / (RIB_N - 1) as f32) * self.d;
+            let slant = if i == RIB_N - 1 { f * 16.0 * self.d } else { 0.0 }; // ujung miring
+            (self.p[i].0 + ty * across + tx * slant, self.p[i].1 - tx * across + ty * slant)
+        })
+    }
+
+    fn draw(&self, pm: &mut Pixmap, (x, y): P, scale: f32, alpha: f32) {
+        if scale <= 0.0 || alpha <= 0.0 { return; }
+        let d = self.d;
+        let ts = Transform::from_scale(scale, scale).post_translate(x, y);
+        let line = |width: f32| Stroke { width: width * d, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Default::default() };
+
+        let (left, right) = (self.column(0.0), self.column(1.0));
+        let mut pb = PathBuilder::new();
+        pb.move_to(left[0].0, left[0].1);
+        for p in left.iter().skip(1).chain(right.iter().rev()) { pb.line_to(p.0, p.1); }
+        pb.close();
+        if let Some(path) = pb.finish() {
+            let stop = |at: f32, c: Rgb| GradientStop::new(at, Color::from_rgba8(c[0], c[1], c[2], (255.0 * alpha) as u8));
+            if let Some(shader) = LinearGradient::new(
+                Point::from_xy(0.0, 0.0), Point::from_xy(30.0 * d, 100.0 * d),
+                vec![stop(0.0, [42, 26, 99]), stop(0.5, [74, 69, 184]), stop(1.0, [34, 20, 122])],
+                SpreadMode::Pad, Transform::identity(),
+            ) {
+                let cloth = Paint { shader, anti_alias: true, ..Default::default() };
+                pm.fill_path(&path, &cloth, FillRule::Winding, ts, None);
+            }
+            pm.stroke_path(&path, &paint([22, 10, 69], alpha), &line(1.6), ts, None);
+        }
+
+        for f in [0.16, 0.5, 0.84] {
+            let col = self.column(f);
+            let mut pb = PathBuilder::new();
+            pb.move_to(col[0].0, col[0].1);
+            for p in col.iter().skip(1) { pb.line_to(p.0, p.1); }
+            if let Some(path) = pb.finish() {
+                pm.stroke_path(&path, &paint([230, 207, 154], alpha), &line(1.1), ts, None);
+            }
+        }
+
+        // bintang perak delapan ujung, ikut bergerak bersama kain
+        let (cx, cy) = self.p[RIB_STAR];
+        let points: [P; 16] = std::array::from_fn(|i| {
+            let r = d * if i % 2 == 1 { 2.0 } else if i % 4 == 0 { 9.0 } else { 5.5 };
+            let a = i as f32 * TAU / 16.0;
+            (cx + r * a.sin(), cy - r * a.cos())
+        });
+        if let Some(star) = shape(&points) {
+            pm.fill_path(&star, &paint([233, 230, 245], alpha), FillRule::Winding, ts, None);
+        }
+    }
+}
+
 pub struct Melody {
     d: f32,
     rng: Rng,
@@ -80,7 +193,7 @@ pub struct Melody {
     wing_r: Pixmap,
     notes: [Vec<Path>; 3],
     emblem: [Pixmap; 5], // dasar, rantai kiri, rantai kanan, bintang besar, bintang kecil
-    feather: Vec<Path>, // [bilah, tulang]
+    feathers: [Pixmap; 4], // lurus sampai sangat melengkung, pendar sudah menyatu
     star: Vec<Path>,
     piano: Piano,
     step: usize, // nada berikutnya di TUNE
@@ -97,6 +210,7 @@ pub struct Melody {
     released_at: Option<f32>,
     dropped: P, // tempat bulu terakhir dijatuhkan
     parts: Vec<Part>,
+    ribbon: Option<Ribbon>, // milik lambang klik yang sedang tampil
 }
 
 fn load(bytes: &[u8]) -> Pixmap {
@@ -151,25 +265,6 @@ fn note_shapes() -> [Vec<Path>; 3] {
         eighth.into_iter().flatten().collect(),
         pair.into_iter().flatten().collect(),
     ]
-}
-
-/// Bulu sepanjang 2 satuan, pangkal di bawah.
-fn feather_shapes() -> Vec<Path> {
-    let mut pb = PathBuilder::new();
-    pb.move_to(0.0, -1.0);
-    pb.quad_to(0.55, -0.6, 0.40, 0.05);
-    pb.line_to(0.22, 0.02); // celah bulu
-    pb.quad_to(0.38, 0.35, 0.08, 0.72);
-    pb.line_to(-0.06, 0.70);
-    pb.quad_to(-0.40, 0.45, -0.34, 0.12);
-    pb.line_to(-0.20, 0.10);
-    pb.quad_to(-0.50, -0.45, 0.0, -1.0);
-    pb.close();
-    let vane = pb.finish();
-    let mut pb = PathBuilder::new();
-    pb.move_to(0.02, -0.8);
-    pb.quad_to(0.07, 0.2, -0.06, 1.0);
-    [vane, pb.finish()].into_iter().flatten().collect()
 }
 
 /// Kilau empat sudut.
@@ -248,10 +343,16 @@ impl Melody {
                 load(include_bytes!("../assets/melodi_tap_star_r.png")),
                 load(include_bytes!("../assets/melodi_tap_star_s.png")),
             ],
-            notes: note_shapes(), feather: feather_shapes(), star: star_shape(), piano: Piano::default(), step: 0,
+            feathers: [
+                load(include_bytes!("../assets/melodi_feather_0.png")),
+                load(include_bytes!("../assets/melodi_feather_1.png")),
+                load(include_bytes!("../assets/melodi_feather_2.png")),
+                load(include_bytes!("../assets/melodi_feather_3.png")),
+            ],
+            notes: note_shapes(), star: star_shape(), piano: Piano::default(), step: 0,
             ears: Spectrum::new(d), level: [0.0; BANDS], usual: [0.0; BANDS],
             pressed: false, holding: false, moved: false, down_at: 0.0, start: (0.0, 0.0),
-            head: None, shown_at: None, released_at: None, dropped: (0.0, 0.0), parts: vec![],
+            head: None, shown_at: None, released_at: None, dropped: (0.0, 0.0), parts: vec![], ribbon: None,
         }
     }
 
@@ -271,6 +372,7 @@ impl Melody {
         (self.pressed, self.holding) = (false, false);
         (self.head, self.shown_at, self.released_at) = (None, None, None);
         self.parts.clear();
+        self.ribbon = None;
         (self.level, self.usual) = ([0.0; BANDS], [0.0; BANDS]);
     }
 
@@ -303,6 +405,9 @@ impl Melody {
             }
         }
         self.parts.retain(|q| now - q.born < life(q.kind));
+        if let Some(born) = self.parts.iter().find(|q| matches!(q.kind, Kind::Emblem)).map(|q| q.born) {
+            if let Some(ribbon) = self.ribbon.as_mut() { ribbon.step(now - born); }
+        }
         if self.released_at.is_some_and(|t| now - t >= FADE_MS) {
             (self.head, self.shown_at, self.released_at) = (None, None, None);
         }
@@ -319,7 +424,7 @@ impl Melody {
             self.shown_at = Some(now);
             self.dropped = self.start;
         }
-        if self.holding && (head.0 - self.dropped.0).hypot(head.1 - self.dropped.1) > 24.0 * self.d {
+        if self.holding && (head.0 - self.dropped.0).hypot(head.1 - self.dropped.1) > 60.0 * self.d {
             self.dropped = head;
             self.shed(head);
         }
@@ -352,7 +457,7 @@ impl Melody {
         let size = self.rng.r(14.0, 24.0) * d;
         self.add(Kind::Feather, at, v, size);
         self.sparks(at, 2, 26.0);
-        if self.rng.f() < 0.45 {
+        if self.rng.f() < 0.3 {
             let at = (x + self.rng.r(-55.0, 55.0) * d, y + self.rng.r(-30.0, 30.0) * d);
             let v = (self.rng.r(-0.05, 0.05) * d, self.rng.r(-0.06, 0.01) * d);
             let size = self.rng.r(3.5, 5.0) * d;
@@ -365,7 +470,8 @@ impl Melody {
         self.piano.play(TUNE[self.step]);
         self.step = (self.step + 1) % TUNE.len();
         self.parts.retain(|q| !matches!(q.kind, Kind::Emblem)); // satu lambang saja saat klik beruntun
-        self.add(Kind::Emblem, (x, y), (0.0, 0.0), 190.0 * d);
+        self.ribbon = Some(Ribbon::new(d)); // pita baru untuk tiap klik
+        self.add(Kind::Emblem, (x, y), (0.0, 0.0), EMBLEM_SIZE * d);
         let count = 2 + (self.rng.f() * 3.0) as usize;
         for i in 0..count {
             let spread = i as f32 - (count - 1) as f32 / 2.0;
@@ -385,7 +491,7 @@ impl Melody {
             .flat_map(move |p| [(p.0 - reach, p.1 - reach), (p.0 + reach, p.1 + reach)]);
         let parts = self.parts.iter().map(move |q| position(q, now - q.born, d));
         let emblems = self.parts.iter().filter(|q| matches!(q.kind, Kind::Emblem)).flat_map(|q| {
-            let r = q.size * 0.6;
+            let r = q.size * 1.4; // termasuk pita yang menjuntai
             [(q.p.0 - r, q.p.1 - r), (q.p.0 + r, q.p.1 + r)]
         });
         wand.chain(parts).chain(emblems)
@@ -455,7 +561,7 @@ impl Melody {
             let p = spiral(c, u, spin, hit * gap * JUMP, d);
             let edge = (u / 0.06).min((1.0 - u) / 0.08).clamp(0.0, 1.0);
             let size = gap * 0.95 * (1.0 + 0.35 * hit);
-            radiant(pm, &self.notes[i % 3], p, size, mix(PURPLE, GOLD, u), fade * edge * taper(u / grown).max(0.15), d);
+            radiant(pm, &self.notes[i % 3], p, size, WHITE, fade * edge * taper(u / grown).max(0.15), d);
         }
     }
 
@@ -514,9 +620,27 @@ impl Melody {
         for (layer, turn) in self.emblem.iter().zip(turns) {
             whole.draw_pixmap(0, 0, layer.as_ref(), &smooth, turn, None);
         }
+        // pita digambar dulu supaya berada di belakang lambang; selalu menjuntai dari bawah lingkaran
+        if let Some(ribbon) = &self.ribbon { ribbon.draw(pm, (x, y + 90.0 * s), pop_in(t), alpha); }
         // (271, 246) = pusat lingkaran pada gambar
-        let ts = Transform::from_scale(s, s).post_translate(x - 271.0 * s, y - 246.0 * s);
+        let ts = Transform::from_scale(s, s).post_translate(x - 271.0 * s, y - 246.0 * s)
+            .post_concat(Transform::from_rotate_at(EMBLEM_TILT, x, y));
         pm.draw_pixmap(0, 0, whole.as_ref(), &PixmapPaint { opacity: alpha, ..smooth }, ts, None);
+    }
+
+    /// Bulu bergambar: bentuk dipilih acak per bulu, dan sedikit berputar pipih saat melayang.
+    fn draw_feather(&self, pm: &mut Pixmap, q: &Part, (x, y): P, turn: f32, t: f32, alpha: f32) {
+        if alpha <= 0.01 { return; }
+        let img = &self.feathers[((q.phase / TAU * 4.0) as usize).min(3)];
+        let half = img.width() as f32 / 2.0;
+        let k = q.size * 1.28 / half;
+        let flat = 0.7 + 0.3 * (t / 170.0 + q.phase * 3.0).cos();
+        let ts = Transform::from_translate(-half, -half)
+            .post_scale(k * flat, k)
+            .post_concat(Transform::from_rotate(turn))
+            .post_translate(x, y);
+        let paint = PixmapPaint { opacity: alpha.min(1.0), quality: FilterQuality::Bilinear, ..Default::default() };
+        pm.draw_pixmap(0, 0, img.as_ref(), &paint, ts, None);
     }
 
     fn draw_parts(&self, pm: &mut Pixmap, ox: f32, oy: f32) {
@@ -531,7 +655,7 @@ impl Melody {
                 Kind::Emblem => self.draw_emblem(pm, p, q.size, t),
                 Kind::Gold => {
                     let size = q.size * pop_in(t * 1.5);
-                    radiant(pm, &self.notes[q.shape], p, size, GOLD, fade, d);
+                    radiant(pm, &self.notes[q.shape], p, size, WHITE, fade, d);
                 }
                 Kind::Note => {
                     radiant(pm, &self.notes[q.shape], p, q.size, PURPLE, fade, d);
@@ -539,19 +663,11 @@ impl Melody {
                 Kind::Feather => {
                     let swing = (t / 260.0 + q.phase).cos() * 45.0 + if q.phase > PI { 40.0 } else { -40.0 };
                     let alpha = fade * (t / 100.0).min(1.0);
-                    if let Some((vane, spine)) = self.feather.split_first() {
-                        glowing(pm, std::slice::from_ref(vane), p, q.size, swing, [225, 230, 255], alpha, d);
-                        let ts = Transform::from_scale(q.size, q.size)
-                            .post_concat(Transform::from_rotate(swing))
-                            .post_translate(p.0, p.1);
-                        let stroke = Stroke { width: 1.2 * d / q.size, ..Default::default() };
-                        for path in spine { pm.stroke_path(path, &paint([170, 165, 215], alpha), &stroke, ts, None); }
-                    }
+                    self.draw_feather(pm, q, p, swing, t, alpha);
                 }
                 Kind::Spark => {
                     let twinkle = (t / 55.0 + q.phase).sin().abs();
-                    let color = if q.shape == 0 { [255, 225, 140] } else { [235, 225, 255] };
-                    glowing(pm, &self.star, p, q.size * (0.35 + 0.65 * twinkle), 0.0, color, fade, d);
+                    glowing(pm, &self.star, p, q.size * (0.35 + 0.65 * twinkle), 0.0, WHITE, fade, d);
                 }
             }
         }
