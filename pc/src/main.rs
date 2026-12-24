@@ -207,6 +207,7 @@ fn main() {
             spec.update(t);
             wings.update(t, dt);
             melody.update(t, dt);
+            (bird.amount, bird.speed) = (cfg.amount, cfg.speed);
             bird.update(t);
 
             // game sering menaruh jendelanya di atas overlay, jadi naikkan lagi secara berkala

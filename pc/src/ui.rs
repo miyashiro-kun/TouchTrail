@@ -37,7 +37,7 @@ enum Hit { Tab(usize), Min, Tray, Max, Close, Card(usize), Dot(usize), Apply, To
 #[derive(Clone, Copy, PartialEq)]
 enum Press { Slider(usize), Card(usize, f32) } // Card: indeks dan x awal
 
-const SLIDERS: [&str; 3] = ["Ukuran", "Panjang jejak", "Waktu fade"];
+const SLIDERS: [&str; 5] = ["Ukuran", "Panjang jejak", "Waktu fade", "Partikel", "Kepakan"];
 
 struct View {
     kind: usize, enabled: bool, cfg: Cfg, tab: usize, focus: usize, pos: f32,
@@ -130,7 +130,11 @@ fn zones(v: &View) -> Vec<(Hit, [f32; 4])> {
     } else {
         let [x, y, pw, _] = panel(v);
         z.push((Hit::Toggle, [x + 16.0, y + 16.0, pw - 32.0, 56.0]));
-        z.extend((0..3).map(|i| (Hit::Slider(i), [x + 16.0, y + 162.0 + i as f32 * 64.0, pw - 32.0, 32.0])));
+        // Ji Xuan punya lima slider: dua kolom, jadi tinggi panel tetap
+        let two = v.kind == crate::trails::JIXUAN;
+        let (n, cols) = if two { (5, 2) } else { (3, 1) };
+        let cw = (pw - 32.0 - (cols - 1) as f32 * 16.0) / cols as f32;
+        z.extend((0..n).map(|i| (Hit::Slider(i), [x + 16.0 + (i % cols) as f32 * (cw + 16.0), y + 162.0 + (i / cols) as f32 * 64.0, cw, 32.0])));
         z.push((Hit::Reset, [x + pw - 200.0, y + 364.0, 180.0, 36.0]));
         z.push((Hit::Auto, [x + 16.0, y + 412.0, pw - 32.0, 56.0]));
     }
@@ -327,7 +331,7 @@ fn shapes(v: &View, s: f32) -> Option<Pixmap> {
             }
             Hit::Slider(i) => {
                 let (a, b) = track(r);
-                let k = a + (v.cfg.get(i) - config::MIN) / (config::MAX - config::MIN) * (b - a);
+                let k = a + (v.cfg.get(i) - config::min(i)) / (config::MAX - config::min(i)) * (b - a);
                 rounded(&mut pm, [a, cy - 2.0, b - a, 4.0], 2.0, &ink(LINE, 1.0), None, s);
                 rounded(&mut pm, [a, cy - 2.0, k - a, 4.0], 2.0, &ink(BLUE, 1.0), None, s);
                 dot(&mut pm, k, cy, 10.0, &ink(BLUE, 1.0), s);
@@ -511,7 +515,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         let v = VIEW.lock().unwrap();
         if let Some((_, r)) = zones(&v).into_iter().find(|z| z.0 == Hit::Slider(i)) {
             let (a, b) = track(r);
-            input::push(Ev::Set(i, config::MIN + (x - a) / (b - a) * (config::MAX - config::MIN)));
+            input::push(Ev::Set(i, config::min(i) + (x - a) / (b - a) * (config::MAX - config::min(i))));
         }
     };
     match msg {

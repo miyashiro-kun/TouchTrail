@@ -1,27 +1,27 @@
-//! Ji Xuan: burung hitam berurat emas yang mengepak saat digeser, diselimuti aura asap hitam
+//! Ji Xuan: burung hitam berurat emas yang mengepak (satu gambar, ditekuk lewat kode) saat digeser, diselimuti aura asap hitam
 //! dan pendar emas tipis pada uratnya. Saat digeser, kertas jimat hitam berjatuhan di belakangnya. Tidak bergantung pada Windows.
-//! Ketuk dan tahan diam belum punya efek.
+//! Tahan diam: pusaran hitam emas dan jimat besar. Ketuk belum punya efek.
 use crate::mask::Rng;
 use std::f32::consts::TAU;
 use tiny_skia::*;
 
 type P = (f32, f32);
 
-/// Urutan kepakan: (frame di lembar, mulai 0; lama tampil dalam ms).
-/// Frame 4, 5, 8, 12 tidak dipakai: gerak sayapnya mundur, melompat, atau kembar.
-const FLAP: [(usize, f32); 8] = [
-    (0, 95.0), (1, 75.0), (2, 70.0), (5, 75.0), (6, 80.0), // turun
-    (8, 100.0), (9, 75.0), (10, 85.0), // naik
-];
+const FLAP_MS: f32 = 1200.0; // satu kepakan pada kecepatan 1x
+const COLS: usize = 32; // kisi penekuk sayap
+const ROWS: usize = 20;
+const HOLD_MS: f32 = 220.0;
+const SUCK_MS: f32 = 800.0;
+const EMERGE_MS: f32 = 1600.0;
 const FADE_MS: f32 = 450.0;
 const WINGSPAN: f32 = 240.0; // lebar burung di layar (dp)
 /// Ukuran satu frame, dan titik tengah badan di dalamnya.
 const FW: u32 = 480;
 const FH: u32 = 460;
 const PIVOT: P = (240.0, 185.0);
-const SPAN_SRC: f32 = 440.0; // bentang sayap di gambar
-const DROP_GAP: f32 = 48.0; // jarak geser antar kertas (dp)
-const MAX_PAPERS: usize = 40;
+const SPAN_SRC: f32 = 444.0; // bentang sayap di gambar
+const DROP_GAP: f32 = 130.0; // jarak geser antar kertas (dp)
+const MAX_PAPERS: f32 = 14.0;
 const PAPER_H: f32 = 32.0; // tinggi kertas di layar (dp), kira-kira sebesar kepala burung
 const PAPER_SRC: f32 = 112.0; // tinggi kertas di tiap sel 80x150
 
@@ -30,9 +30,19 @@ struct Paper { p: P, v: P, born: f32, life: f32, size: f32, angle: f32, spin: f3
 pub struct JiXuan {
     d: f32,
     now: f32, // milidetik, ikut pengaturan panjang dan fade
-    bird: Vec<Pixmap>,
-    aura: Vec<Pixmap>,
-    gold: Vec<Pixmap>,
+    pub amount: f32,
+    pub speed: f32,
+    bird: Pixmap,
+    aura: Pixmap,
+    gold: Pixmap,
+    flapped: Pixmap, // burung yang sudah ditekuk untuk frame ini
+    cycle: f32,      // fase kepakan 0..1
+    hold_at: Option<f32>, // kapan tombol ditekan; None = pusaran batal
+    hold_age: f32,   // ms sejak pusaran muncul; < 0 = tidak ada
+    hold_fade: f32,
+    spawn_in: f32,
+    sucked: Vec<(f32, f32, f32)>, // sudut, ukuran, umur
+    big: Pixmap,
     pressed: bool,
     holding: bool,
     start: P,
@@ -73,9 +83,13 @@ impl JiXuan {
     pub fn new(d: f32, seed: u32) -> Self {
         JiXuan {
             d, now: (seed % 1000) as f32, // fase kepakan awal
-            bird: frames(include_bytes!("../assets/jixuan_bird.webp"), 4, 3),
-            aura: frames(include_bytes!("../assets/jixuan_aura.webp"), 4, 3),
-            gold: frames(include_bytes!("../assets/jixuan_gold.webp"), 4, 3),
+            amount: 1.0, speed: 1.0,
+            bird: frames(include_bytes!("../assets/jixuan_bird.webp"), 1, 1).remove(0),
+            aura: frames(include_bytes!("../assets/jixuan_aura.webp"), 1, 1).remove(0),
+            gold: frames(include_bytes!("../assets/jixuan_gold.webp"), 1, 1).remove(0),
+            flapped: Pixmap::new(FW, FH).unwrap(),
+            cycle: 0.0, hold_at: None, hold_age: -1.0, hold_fade: 1.0, spawn_in: 0.0, sucked: Vec::new(),
+            big: frames(include_bytes!("../assets/jixuan_talisman_big.webp"), 1, 1).remove(0),
             pressed: false, holding: false, start: (0.0, 0.0), head: (0.0, 0.0),
             shown_at: None, released_at: None, heading: 0.0, target: 0.0,
             anchor: (0.0, 0.0), moved_at: 0.0,
@@ -90,6 +104,8 @@ impl JiXuan {
         (self.pressed, self.holding) = (false, false);
         (self.shown_at, self.released_at) = (None, None);
         self.papers.clear();
+        (self.hold_at, self.hold_age) = (None, -1.0);
+        self.sucked.clear();
     }
 
     /// Dipanggil selama tombol kiri ditahan; first = baru ditekan.
@@ -99,8 +115,12 @@ impl JiXuan {
             self.holding = true;
             self.start = (x, y);
             (self.shown_at, self.released_at) = (None, None);
+            (self.hold_at, self.hold_age, self.hold_fade) = (Some(self.now), -1.0, 1.0);
+            self.spawn_in = 0.0;
+            self.sucked.clear();
         }
         self.head = (x, y);
+        if (x - self.start.0).hypot(y - self.start.1) > 14.0 * self.d { self.hold_at = None; }
     }
 
     pub fn update(&mut self, dt: f32) {
@@ -110,9 +130,12 @@ impl JiXuan {
         if self.holding && !held {
             self.holding = false;
             self.released_at = self.shown_at.map(|_| now);
+            self.hold_at = None;
+            if self.shown_at.is_none() && self.hold_age >= 0.0 { self.released_at = Some(now); }
         }
         if self.released_at.is_some_and(|t| now - t >= FADE_MS) {
             (self.shown_at, self.released_at) = (None, None);
+            self.hold_age = -1.0;
         }
         self.papers.retain(|q| now - q.born < q.life);
         // ekor angin berbelok bertahap ke arah hanyutan (tanpa goyangan gust), maksimal 90 derajat/detik
@@ -124,6 +147,11 @@ impl JiXuan {
             let diff = (vy.atan2(vx).to_degrees() - q.lean).rem_euclid(360.0);
             let diff = if diff > 180.0 { diff - 360.0 } else { diff };
             q.lean += (diff * (dt / 0.35).min(1.0)).clamp(-90.0 * dt, 90.0 * dt);
+        }
+        self.update_hold(dt);
+        if self.shown_at.is_some() {
+            self.cycle = (self.cycle + dt * 1000.0 * self.speed / FLAP_MS).fract();
+            self.flap();
         }
         if !self.holding { return; }
 
@@ -154,8 +182,8 @@ impl JiXuan {
 
     /// Jatuhkan kertas berjarak rata di sepanjang geseran, juga saat geserannya cepat.
     fn shed(&mut self) {
-        let gap = DROP_GAP * self.d;
-        for _ in 0..24 {
+        let gap = DROP_GAP * self.d / self.amount;
+        for _ in 0..12 {
             let (dx, dy) = (self.head.0 - self.dropped.0, self.head.1 - self.dropped.1);
             let len = dx.hypot(dy);
             if len < gap { return; }
@@ -168,11 +196,11 @@ impl JiXuan {
                 lean: 0.0,
                 p: (self.dropped.0 + r.r(-12.0, 12.0) * d, self.dropped.1 + r.r(-12.0, 12.0) * d),
                 v: ((bx + r.r(-70.0, 70.0)) * d, (by + r.r(-70.0, 50.0)) * d), // piksel per detik
-                born: self.now, life: r.r(1700.0, 2500.0), size: r.r(0.65, 1.05),
+                born: self.now, life: r.r(1200.0, 1800.0), size: r.r(0.65, 1.05),
                 angle: r.r(-35.0, 35.0), spin: r.r(-120.0, 120.0), phase: r.r(0.0, TAU),
             };
             paper.lean = paper.v.1.atan2(paper.v.0).to_degrees();
-            if self.papers.len() >= MAX_PAPERS { self.papers.remove(0); }
+            if self.papers.len() >= ((MAX_PAPERS * self.amount) as usize).max(3) { self.papers.remove(0); }
             self.papers.push(paper);
         }
     }
@@ -224,9 +252,11 @@ impl JiXuan {
     pub fn points(&self) -> impl Iterator<Item = P> + '_ {
         let (x, y) = self.head;
         let r = 210.0 * self.d; // cukup untuk sayap dan aura di segala arah hadap
+        let start = self.start;
+        let hold = (self.hold_age >= 0.0).then_some(()).into_iter().flat_map(move |_| [(start.0 - r, start.1 - r), (start.0 + r, start.1 + r)]);
         let bird = self.shown_at.into_iter().flat_map(move |_| [(x - r, y - r), (x + r, y + r)]);
         let r = 90.0 * self.d;
-        bird.chain(self.papers.iter().flat_map(move |q| {
+        bird.chain(hold).chain(self.papers.iter().flat_map(move |q| {
             let (x, y) = self.drift(q);
             [(x - r, y - r), (x + r, y + r)]
         }))
@@ -234,34 +264,178 @@ impl JiXuan {
 
     pub fn draw(&self, pm: &mut Pixmap, ox: f32, oy: f32) {
         self.draw_papers(pm, ox, oy); // di belakang burung
-        let Some(shown) = self.shown_at else { return };
         let fade = self.released_at.map_or(1.0, |t| (1.0 - (self.now - t) / FADE_MS).clamp(0.0, 1.0));
+        self.draw_hold(pm, ox, oy, fade);
+        let Some(shown) = self.shown_at else { return };
         let alpha = fade * ((self.now - shown) / 140.0).clamp(0.0, 1.0);
         if alpha <= 0.0 { return; }
-        let head = (self.head.0 - ox, self.head.1 - oy);
-        let mut t = self.now % FLAP.iter().map(|f| f.1).sum::<f32>();
-        let frame = FLAP.iter().find(|f| { let now = t < f.1; t -= f.1; now }).map_or(0, |f| f.0);
         let s = WINGSPAN * self.d / SPAN_SRC;
-        let wave = |ms: f32| (self.now / ms * TAU).sin();
-
-        // aura: asap pekat menempel badan, lalu lapisan tipis yang mengembang dan bergoyang
-        let sway = 3.0 * wave(900.0) * self.d;
-        self.sprite(pm, &self.aura[frame], (head.0 + sway, head.1), s * (1.07 + 0.03 * wave(700.0)), 2.0, 0.5 * alpha);
-        self.sprite(pm, &self.aura[frame], head, s * (1.0 + 0.02 * wave(520.0)), 2.0, alpha);
-        self.sprite(pm, &self.bird[frame], head, s, 1.0, alpha);
-        // urat emas berdenyut pelan
-        self.sprite(pm, &self.gold[frame], head, s, 2.0, alpha * (0.5 + 0.2 * wave(1100.0)));
-    }
-
-    /// Gambar satu frame, berpusat di badan; `half` = 2 untuk gambar yang disimpan setengah ukuran.
-    fn sprite(&self, pm: &mut Pixmap, src: &Pixmap, (x, y): P, s: f32, half: f32, alpha: f32) {
-        debug_assert!(src.width() * half as u32 == FW && src.height() * half as u32 == FH);
-        let ts = Transform::from_translate(x, y)
+        let ts = Transform::from_translate(self.head.0 - ox, self.head.1 - oy)
             .pre_concat(Transform::from_rotate(self.heading))
             .pre_scale(s, s)
-            .pre_translate(-PIVOT.0, -PIVOT.1)
-            .pre_scale(half, half);
-        let paint = PixmapPaint { opacity: alpha.clamp(0.0, 1.0), quality: FilterQuality::Bilinear, ..Default::default() };
-        pm.draw_pixmap(0, 0, src.as_ref(), &paint, ts, None);
+            .pre_translate(-PIVOT.0, -PIVOT.1);
+        blit(pm, &self.flapped, alpha, ts);
+    }
+
+    /// Susun aura, burung, dan urat emas jadi satu gambar, lalu tekuk sekali lewat kisi segitiga.
+    fn flap(&mut self) {
+        let wave = |ms: f32| (self.now / ms * TAU).sin();
+        let mut flat = Pixmap::new(FW, FH).unwrap();
+        let one = Transform::identity(); // aura dan emas sudah 480x460
+        blit(&mut flat, &self.aura, 0.5, Transform::from_translate(3.0 * wave(900.0), 0.0));
+        blit(&mut flat, &self.aura, 1.0, one);
+        blit(&mut flat, &self.bird, 1.0, Transform::from_scale(0.5, 0.5));
+        blit(&mut flat, &self.gold, 0.5 + 0.2 * wave(1100.0), one);
+
+        let mut p = self.cycle * TAU;
+        p += 0.35 * p.sin(); // turun lebih cepat daripada naik
+        let (up, late) = (p.sin(), (p - 0.9).sin());
+        let (root, tip) = (-0.36 + 0.66 * up, -0.25 + 0.45 * late);
+        let bend = |(x, y): P| -> P {
+            let dx = x - 240.0;
+            let side = if dx < 0.0 { -1.0 } else { 1.0 };
+            let tail = ((y - 205.0) / 40.0).clamp(0.0, 1.0) * ((80.0 - dx.abs()) / 40.0).clamp(0.0, 1.0);
+            let (ax, ay) = (dx.abs() - 22.0, 165.0 - y);
+            let a = (root + tip * (ax / 200.0).clamp(0.0, 1.0)) * (ax / 55.0).clamp(0.0, 1.0) * (1.0 - tail);
+            let (sin, cos) = a.sin_cos();
+            let v = ((y - 215.0) / 110.0).clamp(0.0, 1.0) * tail;
+            let nx = if ax > 0.0 { 240.0 + side * (22.0 + ax * cos - ay * sin) } else { x };
+            let ny = if ax > 0.0 { 165.0 - (ax * sin + ay * cos) } else { y };
+            (nx + 8.0 * (p - 2.0).sin() * v * v, ny + 9.0 * up)
+        };
+        self.flapped.fill(Color::TRANSPARENT);
+        let (cw, ch) = (FW as f32 / COLS as f32, FH as f32 / ROWS as f32);
+        for row in 0..ROWS {
+            for col in 0..COLS {
+                let (x, y) = (col as f32 * cw, row as f32 * ch);
+                let q = [(x, y), (x + cw, y), (x + cw, y + ch), (x, y + ch)];
+                let d = q.map(&bend);
+                for [a, b, c] in [[0, 1, 3], [1, 2, 3]] {
+                    triangle(&flat, &mut self.flapped, [q[a], q[b], q[c]], [d[a], d[b], d[c]]);
+                }
+            }
+        }
+    }
+
+    fn update_hold(&mut self, dt: f32) {
+        if self.hold_age < 0.0 {
+            if self.shown_at.is_some() || !self.hold_at.is_some_and(|t| self.now - t >= HOLD_MS) { return; }
+            self.hold_age = 0.0;
+        }
+        let ms = dt * 1000.0;
+        self.hold_age += ms;
+        if self.shown_at.is_some() {
+            self.hold_fade = (self.hold_fade - ms / 250.0).max(0.0);
+            if self.hold_fade == 0.0 { self.hold_age = -1.0; return; }
+        }
+        self.spawn_in -= ms;
+        if self.holding && self.spawn_in <= 0.0 && self.hold_age < EMERGE_MS - SUCK_MS / 2.0 {
+            self.spawn_in = 220.0 / self.amount;
+            self.sucked.push((self.rng.r(0.0, TAU), self.rng.r(0.8, 1.2), 0.0));
+        }
+        for q in &mut self.sucked { q.2 += ms; }
+        self.sucked.retain(|q| q.2 < SUCK_MS);
+    }
+
+    /// Pusaran hitam emas yang menyedot jimat, lalu satu jimat besar beraura.
+    fn draw_hold(&self, pm: &mut Pixmap, ox: f32, oy: f32, fade: f32) {
+        if self.hold_age < 0.0 { return; }
+        let alpha = fade * self.hold_fade * (self.hold_age / 250.0).min(1.0);
+        if alpha <= 0.0 { return; }
+        let d = self.d;
+        let (cx, cy) = (self.start.0 - ox, self.start.1 - oy);
+        let born = ((self.hold_age - EMERGE_MS) / 400.0).clamp(0.0, 1.0);
+        let ink = |r: u8, g: u8, b: u8, a: f32| {
+            let mut p = Paint::default();
+            p.set_color_rgba8(r, g, b, (a * alpha) as u8);
+            p.anti_alias = true;
+            p
+        };
+        for (radius, a) in [(70.0, 45.0), (50.0, 70.0), (30.0, 110.0)] {
+            if let Some(c) = PathBuilder::from_circle(cx, cy, radius * d) {
+                pm.fill_path(&c, &ink(255, 205, 90, a), FillRule::Winding, Transform::identity(), None);
+            }
+        }
+        let spin = self.hold_age * 0.0045;
+        for k in 0..6 {
+            let mut prev = (0.0, 0.0);
+            for i in 0..17 {
+                let f = i as f32 / 16.0; // 0 = luar, 1 = pusat
+                let r = (125.0 - 115.0 * f) * d * (1.0 - 0.12 * born);
+                let a = k as f32 * TAU / 6.0 + spin + f * 3.6;
+                let q = (cx + a.cos() * r, cy + a.sin() * r);
+                let w = (f * 3.1416).sin() * d;
+                if i > 0 {
+                    let mut pb = PathBuilder::new();
+                    pb.move_to(prev.0, prev.1);
+                    pb.line_to(q.0, q.1);
+                    if let Some(path) = pb.finish() {
+                        let black = k % 2 == 0;
+                        let base = if black { ink(12, 9, 4, 230.0) } else { ink(224, 165, 38, 230.0) };
+                        for (paint, width) in [(base, if black { 15.0 } else { 9.0 }), (ink(255, 224, 138, 200.0), 2.2)] {
+                            let stroke = Stroke { width: (w * width).max(0.5), line_cap: LineCap::Round, ..Default::default() };
+                            pm.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+                        }
+                    }
+                }
+                prev = q;
+            }
+        }
+        for &(angle, size, age) in &self.sucked {
+            let f = age / SUCK_MS;
+            let r = 130.0 * d * (1.0 - f * f);
+            let a = angle + f * 4.5;
+            let s = 56.0 * d * size * (1.0 - 0.9 * f) / 150.0;
+            let ts = Transform::from_translate(cx + a.cos() * r, cy + a.sin() * r)
+                .pre_concat(Transform::from_rotate(a.to_degrees() + 20.0))
+                .pre_scale(s, s)
+                .pre_translate(-40.0, -75.0);
+            blit(pm, &self.talisman[0], alpha * (f * 6.0).min(1.0), ts);
+        }
+        if born <= 0.0 { return; }
+        let t = self.hold_age / 1000.0;
+        let pop = 1.0 - (1.0 - born) * (1.0 - born) + 0.15 * (born * 3.1416).sin();
+        let base = Transform::from_translate(cx, cy + (t * 3.0).sin() * 4.0 * d).pre_scale(pop * d, pop * d);
+        for k in 0..8usize {
+            let side = if k % 2 == 0 { -1.0 } else { 1.0 };
+            let ts = base
+                .pre_translate(side * 30.0, 70.0 - (k / 2) as f32 * 42.0)
+                .pre_concat(Transform::from_rotate(90.0 + side * 14.0))
+                .pre_scale(0.55, 0.6)
+                .pre_translate(-140.0, -50.0);
+            blit(pm, &self.wind[((t * 20.0) as usize + k * 3) % self.wind.len()], alpha * born, ts);
+        }
+        let ts = base.pre_translate(-36.0, -92.0).pre_scale(72.0 / self.big.width() as f32, 184.0 / self.big.height() as f32);
+        blit(pm, &self.big, alpha * born, ts);
+    }
+}
+
+fn blit(dst: &mut Pixmap, src: &Pixmap, opacity: f32, ts: Transform) {
+    let paint = PixmapPaint { opacity: opacity.clamp(0.0, 1.0), quality: FilterQuality::Bilinear, ..Default::default() };
+    dst.draw_pixmap(0, 0, src.as_ref(), &paint, ts, None);
+}
+
+/// Petakan segitiga `s` di gambar sumber ke segitiga `d` di tujuan (piksel terdekat).
+/// Piksel di tepi bersama diambil yang paling pekat, supaya tidak ada sambungan.
+fn triangle(src: &Pixmap, dst: &mut Pixmap, s: [P; 3], d: [P; 3]) {
+    let (w, h) = (src.width() as i32, src.height() as i32);
+    let det = (d[1].1 - d[2].1) * (d[0].0 - d[2].0) + (d[2].0 - d[1].0) * (d[0].1 - d[2].1);
+    if det.abs() < 1e-3 { return; }
+    let lo = |a: f32, b: f32, c: f32| a.min(b).min(c).floor().max(0.0) as i32;
+    let hi = |a: f32, b: f32, c: f32, n: i32| (a.max(b).max(c).ceil() as i32).min(n - 1);
+    let from = src.data();
+    let to = dst.data_mut();
+    for y in lo(d[0].1, d[1].1, d[2].1)..=hi(d[0].1, d[1].1, d[2].1, h) {
+        for x in lo(d[0].0, d[1].0, d[2].0)..=hi(d[0].0, d[1].0, d[2].0, w) {
+            let (px, py) = (x as f32 + 0.5 - d[2].0, y as f32 + 0.5 - d[2].1);
+            let a = ((d[1].1 - d[2].1) * px + (d[2].0 - d[1].0) * py) / det;
+            let b = ((d[2].1 - d[0].1) * px + (d[0].0 - d[2].0) * py) / det;
+            let c = 1.0 - a - b;
+            if a < -0.002 || b < -0.002 || c < -0.002 { continue; }
+            let sx = ((a * s[0].0 + b * s[1].0 + c * s[2].0) as i32).clamp(0, w - 1);
+            let sy = ((a * s[0].1 + b * s[1].1 + c * s[2].1) as i32).clamp(0, h - 1);
+            let (i, o) = (((sy * w + sx) * 4) as usize, ((y * w + x) * 4) as usize);
+            if from[i + 3] > to[o + 3] { to[o..o + 4].copy_from_slice(&from[i..i + 4]); }
+        }
     }
 }
