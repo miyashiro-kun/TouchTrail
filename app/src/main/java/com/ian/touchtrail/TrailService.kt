@@ -75,6 +75,7 @@ class TrailService : Service() {
         if (view == null) {
             if (!addOverlay()) { stopSelf(); return START_NOT_STICKY }
             running = true
+            TrailTileService.refresh(this)
             status = "Memulai..."
             val v = view!!
             TrailAccessibilityService.onChange = { Handler(Looper.getMainLooper()).post { readdOverlay() } }
@@ -88,6 +89,7 @@ class TrailService : Service() {
     override fun onDestroy() {
         running = false
         status = "Mati"
+        TrailTileService.refresh(this)
         reader?.stop(); reader = null
         TrailAccessibilityService.onChange = null
         removeOverlay()

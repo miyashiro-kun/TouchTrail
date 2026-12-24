@@ -561,7 +561,7 @@ class MainActivity : AppCompatActivity() {
         fun closePanel() {
             val v = panel ?: return
             panel = null
-            v.animate().translationY(v.height.toFloat()).setDuration(220L).withEndAction { box.removeView(v) }.start()
+            v.animate().translationY((v.height + dp(10)).toFloat()).setDuration(220L).withEndAction { box.removeView(v) }.start()
             if (trail == Prefs.trail(this@MainActivity)) TrailService.reload(this@MainActivity)
         }
 
@@ -570,7 +570,8 @@ class MainActivity : AppCompatActivity() {
             if (panel != null) return closePanel()
             val v = panelView(trail, ::closePanel)
             panel = v
-            box.addView(v, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+            // sedikit jarak dari tepi kartu
+            box.addView(v, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(10), dp(10), dp(10), dp(10)) })
             v.translationY = box.height.toFloat()
             v.animate().translationY(0f).setDuration(300L).start()
             step = 0
@@ -645,6 +646,14 @@ class MainActivity : AppCompatActivity() {
             col.addView(row, lp())
         }
         slider(L.t("Ukuran"), 0.5f, 2f, 0.05f, cfg.size) { save(cfg.copy(size = it)) }
+        if (t == SpecialTrail.ROBIN) {
+            slider(L.t("Partikel"), 0.25f, 2f, 0.25f, cfg.amount) { save(cfg.copy(amount = it)) }
+            col.addView(MaterialSwitch(this).apply {
+                text = L.t("Suara piano"); isChecked = Prefs.robinSound(this@MainActivity); setPadding(dp(8), 0, dp(8), 0)
+                setOnCheckedChangeListener { _, on -> Prefs.setRobinSound(this@MainActivity, on) }
+            }, lp())
+            slider(L.t("Volume"), 0f, 1f, 0.05f, Prefs.robinVolume(this)) { Prefs.setRobinVolume(this, it) }
+        }
         if (t == SpecialTrail.YUGIOH) col.addView(MaterialSwitch(this).apply {
             text = L.t("Aura kartu"); isChecked = cfg.aura; setPadding(dp(8), 0, dp(8), 0)
             setOnCheckedChangeListener { _, on -> save(cfg.copy(aura = on)) }
@@ -658,10 +667,8 @@ class MainActivity : AppCompatActivity() {
         })
         col.addView(buttons, lp(4))
         return ScrollView(this).apply {
-            val r = dp(24).toFloat()
-            background = GradientDrawable().apply {
-                setColor(color(M.attr.colorSurface)); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
-            }
+            background = shape(color(M.attr.colorSurface), 24)
+            clipToOutline = true
             addView(col)
         }
     }

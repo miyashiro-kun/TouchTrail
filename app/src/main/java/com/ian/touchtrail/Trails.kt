@@ -102,6 +102,7 @@ abstract class Trail(protected val d: Float) {
     protected fun fadeDur(): Float = fadeMs / cfg.fade.coerceIn(TrailConfig.MIN, TrailConfig.MAX)
 
     protected val auraEnabled: Boolean get() = cfg.aura
+    protected val amount: Float get() = cfg.amount
 
     /** Warna kontras terhadap latar (putih di wallpaper gelap, gelap di wallpaper terang). */
     var ink: Int = Color.WHITE

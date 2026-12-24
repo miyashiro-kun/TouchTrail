@@ -28,6 +28,9 @@ object L {
         arrayOf("Mencoba lagi...", "Retrying...", "再試行中..."),
     )
     private val map = mapOf(
+        "Partikel" to arrayOf("Particles", "パーティクル"),
+        "Suara piano" to arrayOf("Piano sound", "ピアノ音"),
+        "Volume" to arrayOf("Volume", "音量"),
         "Tinta Sumi" to arrayOf("Sumi Ink", "墨"),
         "Riak Air" to arrayOf("Water Ripple", "水の波紋"),
         "Cahaya Neon" to arrayOf("Neon Glow", "ネオン"),

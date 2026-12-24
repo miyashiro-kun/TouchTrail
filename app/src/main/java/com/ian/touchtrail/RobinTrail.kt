@@ -17,6 +17,7 @@ private const val HALO = 0xFFE4E0FF.toInt()
 object RobinAssets {
     private var app: Context? = null
     fun init(ctx: Context) { app = ctx.applicationContext }
+    fun soundVolume(): Float = app?.let { if (Prefs.robinSound(it)) Prefs.robinVolume(it) else 0f } ?: 1f
     private fun load(id: Int): Bitmap? = app?.let { BitmapFactory.decodeResource(it.resources, id) }
     val root by lazy { load(R.drawable.robin_root) }
     val feathers by lazy { // lurus sampai sangat melengkung, pendar sudah menyatu di gambar
@@ -52,11 +53,13 @@ private object RobinPiano {
     fun prepare() { handler.post { for (f in tune) track(f) } }
 
     fun next() {
+        val volume = RobinAssets.soundVolume()
+        if (volume <= 0f) return
         val f = tune[step]
         step = (step + 1) % tune.size
         handler.post {
             val t = track(f) ?: return@post
-            try { t.stop(); t.reloadStaticData(); t.play() } catch (_: Exception) { }
+            try { t.stop(); t.reloadStaticData(); t.setVolume(volume); t.play() } catch (_: Exception) { }
         }
     }
 
@@ -131,13 +134,13 @@ class RobinTrail(d: Float) : Trail(d) {
             parts.removeAll { it.kind == EMBLEM } // satu lambang saja saat diketuk beruntun
             ribbon = Ribbon(u) // pita baru untuk tiap ketukan
             add(EMBLEM, downX, downY, 0f, 0f, 114f * u) // 40% lebih kecil dari 190
-            val count = 2 + (rnd() * 3).toInt()
+            val count = ((2 + (rnd() * 3).toInt()) * amount).roundToInt().coerceAtLeast(1)
             for (i in 0 until count) {
                 val side = i - (count - 1) / 2f
                 add(GOLD_NOTE, downX + side * 14f * u, downY - 6f * u, side * 0.05f * u,
                     -(0.08f + 0.08f * rnd()) * u, (4.5f + 2f * rnd()) * u)
             }
-            sparks(downX, downY, 12, 44f)
+            sparks(downX, downY, (12 * amount).roundToInt(), 44f)
         }
         holding = false
     }
@@ -162,7 +165,7 @@ class RobinTrail(d: Float) : Trail(d) {
         if (shownAt < 0L && holding && head() != null && (moved || SystemClock.uptimeMillis() - downAt >= HOLD_MS)) shownAt = now
         val alpha = fade(now)
         if (shownAt >= 0L && strokes.isNotEmpty() && alpha > 0f) {
-            if (holding && hypot(x - dropX, y - dropY) > 60f * u) { dropX = x; dropY = y; shed() }
+            if (holding && hypot(x - dropX, y - dropY) > 60f * u / amount) { dropX = x; dropY = y; shed() }
             listen(dt)
             val age = (now - shownAt).toFloat()
             spiral(c, now, age - 350f, alpha)
@@ -230,10 +233,11 @@ class RobinTrail(d: Float) : Trail(d) {
                 (3f + (i % 4) * 1.4f) * u * (0.4f + 0.6f * shine), 0f, HALO, alpha * shine * max(taper(t / grown), 0.25f))
         }
 
-        for (i in 0 until 14) { // not mengalir, naik turun mengikuti irama
-            val t = (i / 14f + (now % 22000L) / 22000f) % 1f
+        val flowing = (14 * amount).roundToInt()
+        for (i in 0 until flowing) { // not mengalir, naik turun mengikuti irama
+            val t = (i / flowing.toFloat() + (now % 22000L) / 22000f) % 1f
             if (t > grown) continue
-            val band = i * MusicLevel.BANDS / 14
+            val band = i * MusicLevel.BANDS / flowing
             val hit = min(level[band] * 0.45f + max(level[band] - usual[band], 0f) * 2f, 1f)
             val r = radius(t) + hit * gap(t) * 4.5f
             val edge = min(t / 0.06f, (1f - t) / 0.08f).coerceIn(0f, 1f)
@@ -475,9 +479,9 @@ private class Ribbon(private val u: Float) {
             time += DT
             val g = 0.004f * u * DT * DT
             for (i in 1 until N) {
-                val wind = 0.45f + 0.7f * sin(time / 90f - i * 0.8f)
-                val vx = (x[i] - ox[i]) * 0.97f
-                val vy = (y[i] - oy[i]) * 0.97f
+                val wind = 0.4f + 0.18f * sin(time / 160f - i * 0.5f)
+                val vx = (x[i] - ox[i]) * 0.94f
+                val vy = (y[i] - oy[i]) * 0.94f
                 ox[i] = x[i]
                 oy[i] = y[i]
                 x[i] += vx + g * wind
@@ -574,6 +578,6 @@ private class Ribbon(private val u: Float) {
         const val N = 11
         const val STAR = 3
         const val DT = 8f
-        const val SWING = 0.7f // radian
+        const val SWING = 0.25f // radian
     }
 }
