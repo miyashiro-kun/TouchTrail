@@ -1,5 +1,5 @@
 //! LV.999: port dari Lv999Trail.kt. Tidak bergantung pada Windows.
-//! Klik: "999" dan "Lv UP" muncul beruntun, berkedip sambil naik.
+//! Klik: "999" (dominan) atau "Lv UP" muncul, berkedip sambil naik.
 //! Tahan/geser: sayap di kursor dengan light trail dan kubus energi.
 use crate::mask::{solid, Rng};
 use std::{collections::VecDeque, f32::consts::{PI, TAU}};
@@ -23,6 +23,7 @@ const CY: f32 = 778.0;
 /// x, y, lebar, tinggi huruf L, v, U, P pada komposisi Lv UP 1344x756.
 const LVUP: [f32; 16] = [0.0, 358.0, 343.0, 364.0, 239.0, 268.0, 345.0, 372.0,
     589.0, 41.0, 448.0, 550.0, 871.0, 113.0, 472.0, 541.0];
+const LVUP_CHANCE: f32 = 0.25; // sisanya (75%) keluar 999
 const PIVOT: [f32; 6] = [1130.0, 665.0, 1040.0, 790.0, 1165.0, 815.0];
 const TIP: [f32; 6] = [390.0, 110.0, 340.0, 815.0, 510.0, 1355.0];
 const SWING: [f32; 3] = [31.0, 30.0, 26.0];
@@ -63,7 +64,7 @@ fn whiten(src: &Pixmap) -> Pixmap {
 
 struct Ghost { p: P, t: f32, heading: f32 }
 struct Cube { p: P, v: P, size: f32, phase: f32, u: f32, born: f32 }
-struct Pop { p: P, born: f32 }
+struct Pop { p: P, born: f32, lv_up: bool }
 
 pub struct Lv999 {
     d: f32,
@@ -193,7 +194,8 @@ impl Lv999 {
         if self.holding && !held {
             self.holding = false;
             if !self.moved && self.shown_at.is_none() && self.real - self.down_at < HOLD_MS {
-                self.pops.push(Pop { p: self.start, born: now });
+                let lv_up = self.rng.f() < LVUP_CHANCE;
+                self.pops.push(Pop { p: self.start, born: now, lv_up });
                 if self.pops.len() > 6 { self.pops.remove(0); }
                 self.head = None;
             } else {
@@ -267,7 +269,7 @@ impl Lv999 {
             .chain(self.history.iter().map(|g| g.p))
             .flat_map(move |p| [(p.0 - 180.0 * d, p.1 - 180.0 * d), (p.0 + 180.0 * d, p.1 + 180.0 * d)]);
         let pops = self.pops.iter()
-            .flat_map(move |q| [(q.p.0 - 130.0 * d, q.p.1 - 280.0 * d), (q.p.0 + 130.0 * d, q.p.1 + 40.0 * d)]);
+            .flat_map(move |q| [(q.p.0 - 130.0 * d, q.p.1 - 200.0 * d), (q.p.0 + 130.0 * d, q.p.1 + 40.0 * d)]);
         let now = self.now;
         let cubes = self.cubes.iter().map(move |c| {
             let t = now - c.born;
@@ -278,7 +280,7 @@ impl Lv999 {
 
     pub fn draw(&self, pm: &mut Pixmap, ox: f32, oy: f32) {
         self.draw_wings(pm, ox, oy);
-        for p in &self.pops { self.draw_pop(pm, (p.p.0 - ox, p.p.1 - oy), self.now - p.born); }
+        for p in &self.pops { self.draw_pop(pm, (p.p.0 - ox, p.p.1 - oy), self.now - p.born, p.lv_up); }
     }
 
     fn draw_wings(&self, pm: &mut Pixmap, ox: f32, oy: f32) {
@@ -377,8 +379,9 @@ impl Lv999 {
         }
     }
 
-    fn draw_pop(&self, pm: &mut Pixmap, (px, py): P, age: f32) {
+    fn draw_pop(&self, pm: &mut Pixmap, (px, py): P, age: f32, lv_up: bool) {
         let d = self.d;
+        if lv_up { return self.draw_lv_up(pm, (px, py), age); }
         let s = 170.0 * d / 1976.0;
         let (origin_x, origin_y) = (px - 1024.0 * s, py - 966.0 * s - 56.0 * d); // di atas kursor
         for i in 0..3 { // kiri -> tengah -> kanan; kanan paling depan
@@ -387,17 +390,21 @@ impl Lv999 {
             let c = (origin_x + LAYOUT[b] * s + w / 2.0, origin_y + LAYOUT[b + 1] * s + h / 2.0);
             self.draw_sprite(pm, (&self.digits[i], &self.flashes[i]), c, (w, h), age - i as f32 * 75.0, age);
         }
-        // "Lv UP" di atas 999, huruf demi huruf dengan animasi yang sama
-        let u = 170.0 * d / 1344.0; // piksel gambar Lv UP
+    }
+
+    /// "Lv UP" huruf demi huruf, di posisi dan dengan animasi yang sama seperti 999.
+    fn draw_lv_up(&self, pm: &mut Pixmap, (px, py): P, age: f32) {
+        let d = self.d;
+        let u = 190.0 * d / 1344.0; // piksel gambar Lv UP
         for i in 0..4 {
             let b = i * 4;
             let (w, h) = (LVUP[b + 2] * u, LVUP[b + 3] * u);
-            let c = (px + (LVUP[b] - 672.0) * u + w / 2.0, py - 150.0 * d + (LVUP[b + 1] - 381.0) * u + h / 2.0);
+            let c = (px + (LVUP[b] - 672.0) * u + w / 2.0, py - 56.0 * d + (LVUP[b + 1] - 381.0) * u + h / 2.0);
             self.draw_sprite(pm, (&self.letters[i], &self.letter_flashes[i]), c, (w, h), age - i as f32 * 75.0, age);
         }
     }
 
-    /// Muncul membesar lalu mengecil, naik, dan berkedip. own = umur sejak sprite ini muncul.
+    /// Muncul, geser naik, dan berkedip (ukuran tetap). own = umur sejak sprite ini muncul.
     fn draw_sprite(&self, pm: &mut Pixmap, (img, flash): (&Pixmap, &Pixmap), (mx, base_y): P,
                    (bw, bh): P, own: f32, age: f32) {
         let k = (own / 110.0).clamp(0.0, 1.0);
@@ -405,9 +412,7 @@ impl Lv999 {
         let out = ((LIFE - age) / 180.0).clamp(0.0, 1.0);
         let up = (own / 700.0).clamp(0.0, 1.0);
         let my = base_y - 44.0 * self.d * (1.0 - (1.0 - up) * (1.0 - up));
-        let scale = 1.0 + 0.8 * (1.0 - k) * (1.0 - k) + 0.12 * (k * PI).sin();
-        let (w, h) = (bw * scale, bh * scale);
-        let rect = [mx - w / 2.0, my - h / 2.0, w, h];
+        let rect = [mx - bw / 2.0, my - bh / 2.0, bw, bh];
         blit(pm, img, rect, Transform::identity(), k * out, BlendMode::SourceOver);
         let blinking = age > 280.0 && age < 700.0;
         if blinking && ((age - 280.0) / 70.0) as i32 % 2 == 0 { // 3 kali kedip
