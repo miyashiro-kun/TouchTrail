@@ -53,7 +53,6 @@ class TrailService : Service() {
     private var view: TrailCanvasView? = null
     private var reader: TouchReader? = null
     private var viewWm: WindowManager? = null   // WindowManager yang memasang [view]
-    private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -79,7 +78,7 @@ class TrailService : Service() {
             TrailTileService.refresh(this)
             status = "Memulai..."
             val v = view!!
-            TrailAccessibilityService.onChange = { mainHandler.post { readdOverlay() } }
+            TrailAccessibilityService.onChange = { Handler(Looper.getMainLooper()).post { readdOverlay() } }
             enableAccessibility()
             reader = TouchReader(this, { a, id, x, y -> v.pointer(a, id, x, y) }, { s -> status = s }).also { it.start() }
         }
@@ -157,17 +156,7 @@ class TrailService : Service() {
         val app = applicationContext
         opacityThread.execute {
             try {
-                if (TrailAccessibilityService.setEnabled(app, true)) {
-                    Prefs.setWeEnabledA11y(app, true)
-                } else if (TrailAccessibilityService.instance == null) {
-                    // Layanan sudah tercatat aktif di settings tetapi instance masih null (sering terjadi
-                    // setelah update/install ulang APK). Paksa off -> on supaya sistem memicu onServiceConnected().
-                    TrailAccessibilityService.setEnabled(app, false)
-                    Thread.sleep(300L)
-                    if (TrailAccessibilityService.setEnabled(app, true)) {
-                        Prefs.setWeEnabledA11y(app, true)
-                    }
-                }
+                if (TrailAccessibilityService.setEnabled(app, true)) Prefs.setWeEnabledA11y(app, true)
             } catch (_: Throwable) { }
         }
     }
@@ -211,7 +200,7 @@ class TrailService : Service() {
                     if (Privileged.run(cmd) == null) return@execute
                     Prefs.setOpacityOrig(app, null)
                 }
-                mainHandler.postDelayed({ readdOverlay() }, 300L)
+                Handler(Looper.getMainLooper()).postDelayed({ readdOverlay() }, 300L)
             } catch (_: Throwable) { }
         }
     }

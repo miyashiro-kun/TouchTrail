@@ -515,7 +515,7 @@ class FlagTrail(d: Float) : Trail(d) {
     private var uy = 0.2f
     private var tailX = -1f
     private var tailY = 0f
-    private var windSpeed = 0f
+    private var speed = 0f
     private var fresh = true
     private var bornAt = 0L
     private var sparkAcc = 0f
@@ -581,7 +581,7 @@ class FlagTrail(d: Float) : Trail(d) {
             fresh = true
             hx = x; hy = y
             for (i in 0 until n) { px[i] = x; py[i] = y }
-            windSpeed = 0f
+            speed = 0f
         }
     }
 
@@ -613,7 +613,7 @@ class FlagTrail(d: Float) : Trail(d) {
         val my = y - hy
         val mv = hypot(mx, my)
         val inst = if (sec > 0f) mv / sec / d else 0f
-        windSpeed += (inst - windSpeed) * min(1f, sec * 6f)
+        speed += (inst - speed) * min(1f, sec * 6f)
         if (mv > 0.8f * d) {
             val blend = min(1f, sec * 7f)
             ux += (-mx / mv - ux) * blend
@@ -646,7 +646,7 @@ class FlagTrail(d: Float) : Trail(d) {
 
     /** Beri gelombang kibar pada rantai dan hitung panjang tiap lidah api. */
     private fun shape(t: Float) {
-        val amp = 0.75f + min(0.8f, windSpeed / 1100f)
+        val amp = 0.75f + min(0.8f, speed / 1100f)
         for (i in 0 until n) {
             val u = i / (n - 1f)
             val i0 = if (i > 0) i - 1 else 0
@@ -956,7 +956,7 @@ class PaimonTrail(d: Float) : Trail(d) {
     private var gFade = 1f
 
     /** Pengali kecepatan semua gerak (melayang, kilau, butiran, debu). 1.1 = 10% lebih cepat. */
-    private val motionSpeed = 1.1f
+    private val speed = 1.1f
 
     private val tex = Paint(Paint.ANTI_ALIAS_FLAG).apply { isFilterBitmap = true }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -1114,13 +1114,13 @@ class PaimonTrail(d: Float) : Trail(d) {
                 if (p.age >= p.life) { list.removeAt(i); i--; continue }
                 if (list === dots) {
                     // melayang acak: kecepatan berubah sedikit demi sedikit, dibatasi agar tetap pelan
-                    p.vx += (rnd() - 0.5f) * 70f * d * sec * motionSpeed
-                    p.vy += (rnd() - 0.5f) * 70f * d * sec * motionSpeed
+                    p.vx += (rnd() - 0.5f) * 70f * d * sec * speed
+                    p.vy += (rnd() - 0.5f) * 70f * d * sec * speed
                     val sp = hypot(p.vx, p.vy)
-                    val mx = 16f * d * motionSpeed
+                    val mx = 16f * d * speed
                     if (sp > mx) { p.vx *= mx / sp; p.vy *= mx / sp }
                 }
-                p.x += p.vx * sec * motionSpeed; p.y += p.vy * sec * motionSpeed
+                p.x += p.vx * sec * speed; p.y += p.vy * sec * speed
                 i--
             }
         }
@@ -3676,3 +3676,4 @@ class YugiohTrail(d: Float) : Trail(d) {
         }
     }
 }
+
