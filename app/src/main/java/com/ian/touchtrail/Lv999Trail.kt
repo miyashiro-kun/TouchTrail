@@ -26,6 +26,9 @@ object Lv999Assets {
     val digits: List<Bitmap?> by lazy {
         listOf(load(R.drawable.lv999_0), load(R.drawable.lv999_1), load(R.drawable.lv999_2))
     }
+    val letters: List<Bitmap?> by lazy {   // L, v, U, P
+        listOf(load(R.drawable.lvup_0), load(R.drawable.lvup_1), load(R.drawable.lvup_2), load(R.drawable.lvup_3))
+    }
     val blades: List<Bitmap?> by lazy {
         listOf(load(R.drawable.lv999_blade0), load(R.drawable.lv999_blade1), load(R.drawable.lv999_blade2))
     }
@@ -37,7 +40,7 @@ object Lv999Assets {
     }
 }
 
-/** Tap: "999" muncul kiri-tengah-kanan, berkedip sambil naik. Tahan/geser: sayap di jari dengan light trail. */
+/** Tap: "999" dan "Lv UP" muncul beruntun, berkedip sambil naik. Tahan/geser: sayap di jari dengan light trail. */
 class Lv999Trail(d: Float) : Trail(d) {
     override val fadeMs = 450L
 
@@ -288,30 +291,44 @@ class Lv999Trail(d: Float) : Trail(d) {
     private fun drawPop(c: Canvas, p: Pop, age: Float) {
         val s = 170f * d / 1976f                       // koordinat tata letak dari komposisi 2048 px
         val out = ((LIFE - age) / 180f).coerceIn(0f, 1f)
-        val blinking = age > 280f && age < 700f
-        val phase = ((age - 280f) / 70f).toInt() % 2    // 3 kali kedip
         val originX = p.x - 1024f * s
         val originY = p.y - 966f * s - 56f * d   // di atas jari supaya tidak tertutup
         for (i in 0..2) {                              // kiri -> tengah -> kanan; kanan paling depan
             val bmp = Lv999Assets.digits[i] ?: continue
-            val k = ((age - i * 75f) / 110f).coerceIn(0f, 1f)
-            if (k <= 0f) continue
-            // tiap angka langsung naik sejak muncul, dengan waktunya sendiri
-            val up = ((age - i * 75f) / 700f).coerceIn(0f, 1f)
-            val rise = 44f * d * (1f - (1f - up) * (1f - up))
-            val scale = 1f + 0.8f * (1f - k) * (1f - k) + 0.12f * sin(k * Math.PI.toFloat())
             val b = i * 4
-            val w = LAYOUT[b + 2] * s * scale
-            val h = LAYOUT[b + 3] * s * scale
-            val mx = originX + (LAYOUT[b] + LAYOUT[b + 2] / 2f) * s
-            val my = originY + (LAYOUT[b + 1] + LAYOUT[b + 3] / 2f) * s - rise
-            rect.set(mx - w / 2, my - h / 2, mx + w / 2, my + h / 2)
-            paint.alpha = (255 * k * out).toInt()
-            c.drawBitmap(bmp, null, rect, paint)
-            if (blinking && phase == 0) {
-                flash.alpha = (170 * out).toInt()
-                c.drawBitmap(bmp, null, rect, flash)
-            }
+            drawSprite(c, bmp, originX + (LAYOUT[b] + LAYOUT[b + 2] / 2f) * s,
+                originY + (LAYOUT[b + 1] + LAYOUT[b + 3] / 2f) * s,
+                LAYOUT[b + 2] * s, LAYOUT[b + 3] * s, age - i * 75f, age, out)
+        }
+        // "Lv UP" di atas 999, huruf demi huruf dengan animasi yang sama
+        val u = 170f * d / 1344f                       // piksel gambar Lv UP
+        for (i in 0..3) {
+            val bmp = Lv999Assets.letters[i] ?: continue
+            val b = i * 4
+            drawSprite(c, bmp, p.x + (LVUP[b] + LVUP[b + 2] / 2f - 672f) * u,
+                p.y - 150f * d + (LVUP[b + 1] + LVUP[b + 3] / 2f - 381f) * u,
+                LVUP[b + 2] * u, LVUP[b + 3] * u, age - i * 75f, age, out)
+        }
+    }
+
+    /** Muncul membesar lalu mengecil, naik, dan berkedip. own = umur sejak sprite ini muncul. */
+    private fun drawSprite(c: Canvas, bmp: Bitmap, mx: Float, baseY: Float, bw: Float, bh: Float,
+                           own: Float, age: Float, out: Float) {
+        val k = (own / 110f).coerceIn(0f, 1f)
+        if (k <= 0f) return
+        // langsung naik sejak muncul, dengan waktunya sendiri
+        val up = (own / 700f).coerceIn(0f, 1f)
+        val my = baseY - 44f * d * (1f - (1f - up) * (1f - up))
+        val scale = 1f + 0.8f * (1f - k) * (1f - k) + 0.12f * sin(k * Math.PI.toFloat())
+        val w = bw * scale
+        val h = bh * scale
+        rect.set(mx - w / 2, my - h / 2, mx + w / 2, my + h / 2)
+        paint.alpha = (255 * k * out).toInt()
+        c.drawBitmap(bmp, null, rect, paint)
+        val blinking = age > 280f && age < 700f
+        if (blinking && ((age - 280f) / 70f).toInt() % 2 == 0) {   // 3 kali kedip
+            flash.alpha = (170 * out).toInt()
+            c.drawBitmap(bmp, null, rect, flash)
         }
     }
 
@@ -320,6 +337,9 @@ class Lv999Trail(d: Float) : Trail(d) {
         const val LIFE = 950f
         /** x, y, lebar, tinggi tiap angka pada komposisi 2.png. */
         val LAYOUT = floatArrayOf(36f, 956f, 540f, 620f, 496f, 620f, 736f, 920f, 940f, 356f, 1072f, 1080f)
+        /** x, y, lebar, tinggi huruf L, v, U, P pada komposisi Lv UP 1344x756. */
+        val LVUP = floatArrayOf(0f, 358f, 343f, 364f, 239f, 268f, 345f, 372f,
+            589f, 41f, 448f, 550f, 871f, 113f, 472f, 541f)
         const val TRAIL_MS = 320f
         const val CUBE_MS = 750f
         const val MAX_CUBES = 60
