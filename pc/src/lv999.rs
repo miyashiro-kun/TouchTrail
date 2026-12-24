@@ -105,7 +105,7 @@ fn blit(pm: &mut Pixmap, src: &Pixmap, [x, y, w, h]: [f32; 4], base: Transform, 
 
 /// Tempel layer setengah resolusi ke kanvas (2x). Jauh lebih ringan daripada draw_pixmap
 /// berskala karena piksel kosong, bagian terbesar kanvas, langsung dilewati.
-fn upscale2(dst: &mut Pixmap, src: &Pixmap) {
+pub(crate) fn upscale2(dst: &mut Pixmap, src: &Pixmap) {
     let (dw, sw, sh) = (dst.width() as usize, src.width() as usize, src.height() as usize);
     let px: &[[u8; 4]] = as_pixels(src.data());
     for (y, row) in dst.data_mut().chunks_exact_mut(dw * 4).enumerate() {

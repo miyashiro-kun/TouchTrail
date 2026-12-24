@@ -2,6 +2,7 @@
 
 mod config;
 mod input;
+mod jixuan;
 mod lv999;
 mod mask;
 mod melody;
@@ -27,7 +28,7 @@ use windows_sys::Win32::{
 };
 
 fn config() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("TouchTrail").join("trail8.txt"))
+    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("TouchTrail").join("trail9.txt"))
 }
 
 fn read(p: PathBuf) -> Option<usize> {
@@ -37,12 +38,16 @@ fn read(p: PathBuf) -> Option<usize> {
 fn load() -> usize {
     config()
         .and_then(|p| {
-            // pilihan versi lama (trail6, trail7) digeser mengikuti urutan baru
+            // pilihan versi lama (trail6, trail7, trail8) digeser mengikuti urutan baru
             read(p.clone()).or_else(|| {
-                let seventh = read(p.with_file_name("trail7.txt"))
-                    .or_else(|| read(p.with_file_name("trail6.txt")).map(|i| if i >= 1 { i + 1 } else { i }));
-                // Robin pindah dari indeks 10 ke 2
-                seventh.map(|i| match i { 10 => 2, 2..=9 => i + 1, _ => i })
+                let eighth = read(p.with_file_name("trail8.txt")).or_else(|| {
+                    let seventh = read(p.with_file_name("trail7.txt"))
+                        .or_else(|| read(p.with_file_name("trail6.txt")).map(|i| if i >= 1 { i + 1 } else { i }));
+                    // Robin pindah dari indeks 10 ke 2
+                    seventh.map(|i| match i { 10 => 2, 2..=9 => i + 1, _ => i })
+                });
+                // Ji Xuan disisipkan di indeks 3
+                eighth.map(|i| if i >= 3 { i + 1 } else { i })
             })
         })
         .filter(|&i| i < trails::LIST.len())
@@ -140,6 +145,7 @@ fn main() {
         let mut cards = ygo::Ygo::new(scale, seed);
         let mut wings = lv999::Lv999::new(scale, seed);
         let mut spec = spectrum::Spectrum::new(scale);
+        let mut bird = jixuan::JiXuan::new(scale, seed);
         let mut melody = melody::Melody::new(scale, seed);
         let mut kind = load();
         let mut settings = config::load(settings_path().as_deref());
@@ -190,6 +196,7 @@ fn main() {
                 spec.set_scale(d);
                 wings.set_scale(d);
                 melody.set_scale(d);
+                bird.set_scale(d);
             }
             // panjang memperlambat waktu efek; fade hanya berlaku setelah tombol dilepas
             let t = dt / (cfg.length * if was_down && !blocked { 1.0 } else { cfg.fade });
@@ -200,6 +207,7 @@ fn main() {
             spec.update(t);
             wings.update(t, dt);
             melody.update(t, dt);
+            bird.update(t);
 
             // game sering menaruh jendelanya di atas overlay, jadi naikkan lagi secara berkala
             if (visible || showing) && raised.elapsed() >= Duration::from_millis(250) {
@@ -297,6 +305,7 @@ fn main() {
                 spec.clear();
                 wings.clear();
                 melody.clear();
+                bird.clear();
             } else if kind == trails::YUGIOH && !showing {
                 cards.prepare();
             }
@@ -315,13 +324,14 @@ fn main() {
                         trails::RASENGAN => ball.drag(x, y, !was_down),
                         trails::SPECTRUM => spec.drag(x, y, !was_down),
                         trails::MELODY => melody.drag(x, y, !was_down),
+                        trails::JIXUAN => bird.drag(x, y, !was_down),
                         _ => fx.drag(kind, x, y, !was_down),
                     }
                 }
                 was_down = is_down;
             }
 
-            let found = bounds(&masks, fx.points().chain(cards.points()).chain(ball.points()).chain(spec.points()).chain(wings.points()).chain(melody.points()), 70.0 * scale * size);
+            let found = bounds(&masks, fx.points().chain(cards.points()).chain(ball.points()).chain(spec.points()).chain(wings.points()).chain(melody.points()).chain(bird.points()), 70.0 * scale * size);
             let active = found.is_some();
             // Mode OBS: ukuran tetap selayar utama, dan sekali digambar kosong saat efek habis
             let frame = if !obs {
@@ -341,6 +351,7 @@ fn main() {
                         spec.draw(&mut pm, x as f32, y as f32);
                         wings.draw(&mut pm, x as f32, y as f32);
                         melody.draw(&mut pm, x as f32, y as f32);
+                        bird.draw(&mut pm, x as f32, y as f32);
                         present(hwnd, &pm, x, y);
                         blank = !active;
                         if !visible {
