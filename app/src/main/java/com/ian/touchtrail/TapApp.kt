@@ -18,6 +18,7 @@ class TapApp : Application() {
         MaskAssets.init(this)
         Lv999Assets.init(this)
         RobinAssets.init(this)
+        JiXuanAssets.init(this)
         DynamicColors.applyToActivitiesIfAvailable(this)
     }
 }

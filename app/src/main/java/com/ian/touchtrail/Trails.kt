@@ -40,6 +40,7 @@ enum class SpecialTrail(val id: String, val title: String, val desc: String) {
     MASK("mask", "Aeon Aha", "Topeng keluar satu per satu di sepanjang goresanmu dengan sedikit konfeti merah putih, melayang sambil terbalik dan berputar, lalu pecah jadi konfeti."),
     LV999("lv999", "LV.999", "Ketuk: angka 999 (sesekali Lv UP) muncul beruntun lalu berkedip naik seperti skor game. Tahan: sayap energi muncul di jari, geser untuk meninggalkan jejak cahaya."),
     ROBIN("robin", "Robin", "Ketuk: not emas berkilau dan nada piano berurutan. Tahan: tongkat bersayap muncul dengan spiral paranada yang mengikuti irama musik, geser untuk menjatuhkan bulu dan not."),
+    JIXUAN("jixuan", "Ji Xuan", "Geser: burung hitam berurat emas mengepak di jarimu, diselimuti aura asap hitam, menjatuhkan kertas jimat hitam bercahaya."),
     KAMEHAMEHA("kamehameha", "Kamehameha", "Sinar Kamehameha bergaya cel shading dengan nyala api biru berujung halus, pita spiral, dan petir biru yang mengikuti goresanmu.");
 
     /** Buat jejak dengan [cfg]. Ukuran lewat skala densitas; panjang, pudar, warna diterapkan di kelas dasar [Trail]. */
@@ -56,10 +57,11 @@ enum class SpecialTrail(val id: String, val title: String, val desc: String) {
             MASK -> MaskTrail(density)
             LV999 -> Lv999Trail(density)
             ROBIN -> RobinTrail(density)
+            JIXUAN -> JiXuanTrail(density)
             KAMEHAMEHA -> KamehamehaTrail(density)
         }
         // Yu-Gi-Oh! dan topeng tidak punya pilihan warna: warnanya selalu asli
-        trail.configure(if (this == YUGIOH || this == MASK || this == LV999 || this == ROBIN) cfg.copy(hue = 0) else cfg)
+        trail.configure(if (this == YUGIOH || this == MASK || this == LV999 || this == ROBIN || this == JIXUAN) cfg.copy(hue = 0) else cfg)
         return trail
     }
 
