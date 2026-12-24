@@ -21,11 +21,12 @@ data class TrailConfig(
     val fade: Float = 1f,
     val hue: Int = 0,
     val aura: Boolean = true,
-    val amount: Float = 1f        // jumlah partikel (dipakai Robin)
+    val amount: Float = 1f,       // jumlah partikel (Robin, Ji Xuan)
+    val speed: Float = 1f         // kecepatan kepakan (Ji Xuan)
 ) {
     val isDefault: Boolean get() = this == DEFAULT
 
-    fun encode(): String = String.format(Locale.US, "%.2f,%.2f,%.2f,%d,%d,%.2f", size, length, fade, hue, if (aura) 1 else 0, amount)
+    fun encode(): String = String.format(Locale.US, "%.2f,%.2f,%.2f,%d,%d,%.2f,%.2f", size, length, fade, hue, if (aura) 1 else 0, amount, speed)
 
     /** Filter warna pemutar hue; null bila warna bawaan. Dibuat sekali per konfigurasi. */
     val colorFilter: ColorMatrixColorFilter? by lazy {
@@ -47,7 +48,8 @@ data class TrailConfig(
                     p[2].toFloat().coerceIn(MIN, MAX),
                     (p[3].toInt() % 360 + 360) % 360,
                     p.getOrNull(4) != "0",         // simpanan lama (4 nilai) = aura menyala
-                    p.getOrNull(5)?.toFloat()?.coerceIn(0.25f, MAX) ?: 1f
+                    p.getOrNull(5)?.toFloat()?.coerceIn(0.25f, MAX) ?: 1f,
+                    p.getOrNull(6)?.toFloat()?.coerceIn(0.25f, MAX) ?: 1f
                 )
             } catch (_: Exception) { DEFAULT }
         }

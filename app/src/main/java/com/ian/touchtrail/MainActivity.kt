@@ -654,6 +654,10 @@ class MainActivity : AppCompatActivity() {
             }, lp())
             slider(L.t("Volume"), 0f, 1f, 0.05f, Prefs.robinVolume(this)) { Prefs.setRobinVolume(this, it) }
         }
+        if (t == SpecialTrail.JIXUAN) {
+            slider(L.t("Partikel"), 0.25f, 2f, 0.25f, cfg.amount) { save(cfg.copy(amount = it)) }
+            slider(L.t("Kepakan"), 0.25f, 2f, 0.05f, cfg.speed) { save(cfg.copy(speed = it)) }
+        }
         if (t == SpecialTrail.YUGIOH) col.addView(MaterialSwitch(this).apply {
             text = L.t("Aura kartu"); isChecked = cfg.aura; setPadding(dp(8), 0, dp(8), 0)
             setOnCheckedChangeListener { _, on -> save(cfg.copy(aura = on)) }

@@ -29,6 +29,7 @@ object L {
     )
     private val map = mapOf(
         "Partikel" to arrayOf("Particles", "パーティクル"),
+        "Kepakan" to arrayOf("Flap speed", "羽ばたき速度"),
         "Suara piano" to arrayOf("Piano sound", "ピアノ音"),
         "Volume" to arrayOf("Volume", "音量"),
         "Tinta Sumi" to arrayOf("Sumi Ink", "墨"),

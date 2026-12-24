@@ -40,7 +40,7 @@ enum class SpecialTrail(val id: String, val title: String, val desc: String) {
     MASK("mask", "Aeon Aha", "Topeng keluar satu per satu di sepanjang goresanmu dengan sedikit konfeti merah putih, melayang sambil terbalik dan berputar, lalu pecah jadi konfeti."),
     LV999("lv999", "LV.999", "Ketuk: angka 999 (sesekali Lv UP) muncul beruntun lalu berkedip naik seperti skor game. Tahan: sayap energi muncul di jari, geser untuk meninggalkan jejak cahaya."),
     ROBIN("robin", "Robin", "Ketuk: not emas berkilau dan nada piano berurutan. Tahan: tongkat bersayap muncul dengan spiral paranada yang mengikuti irama musik, geser untuk menjatuhkan bulu dan not."),
-    JIXUAN("jixuan", "Ji Xuan", "Geser: burung hitam berurat emas mengepak di jarimu, diselimuti aura asap hitam, menjatuhkan kertas jimat hitam bercahaya."),
+    JIXUAN("jixuan", "Ji Xuan", "Geser: burung hitam berurat emas mengepak di jarimu, diselimuti aura asap hitam, menjatuhkan jimat emas. Tahan: pusaran hitam emas menyedot jimat ke pusat, lalu muncul jimat besar beraura."),
     KAMEHAMEHA("kamehameha", "Kamehameha", "Sinar Kamehameha bergaya cel shading dengan nyala api biru berujung halus, pita spiral, dan petir biru yang mengikuti goresanmu.");
 
     /** Buat jejak dengan [cfg]. Ukuran lewat skala densitas; panjang, pudar, warna diterapkan di kelas dasar [Trail]. */
@@ -105,6 +105,7 @@ abstract class Trail(protected val d: Float) {
 
     protected val auraEnabled: Boolean get() = cfg.aura
     protected val amount: Float get() = cfg.amount
+    protected val speed: Float get() = cfg.speed
 
     /** Warna kontras terhadap latar (putih di wallpaper gelap, gelap di wallpaper terang). */
     var ink: Int = Color.WHITE
