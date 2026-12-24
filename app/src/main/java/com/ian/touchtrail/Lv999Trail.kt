@@ -40,7 +40,7 @@ object Lv999Assets {
     }
 }
 
-/** Tap: "999" dan "Lv UP" muncul beruntun, berkedip sambil naik. Tahan/geser: sayap di jari dengan light trail. */
+/** Tap: "999" (dominan) atau "Lv UP" muncul, berkedip sambil naik. Tahan/geser: sayap di jari dengan light trail. */
 class Lv999Trail(d: Float) : Trail(d) {
     override val fadeMs = 450L
 
@@ -58,7 +58,7 @@ class Lv999Trail(d: Float) : Trail(d) {
     private val corner = FloatArray(16)
     private var lastSpawn = 0L
 
-    private class Pop(val x: Float, val y: Float) { var born = -1L }
+    private class Pop(val x: Float, val y: Float, val lvUp: Boolean) { var born = -1L }
     private val pops = ArrayList<Pop>()
 
     private var downAt = 0L
@@ -92,7 +92,7 @@ class Lv999Trail(d: Float) : Trail(d) {
 
     override fun onEnd() {
         if (holding && !moved && shownAt < 0L && SystemClock.uptimeMillis() - downAt < HOLD_MS) {
-            pops.add(Pop(downX, downY))
+            pops.add(Pop(downX, downY, Random.nextFloat() < LVUP_CHANCE))
             if (pops.size > 6) pops.removeAt(0)
         }
         holding = false
@@ -291,6 +291,7 @@ class Lv999Trail(d: Float) : Trail(d) {
     private fun drawPop(c: Canvas, p: Pop, age: Float) {
         val s = 170f * d / 1976f                       // koordinat tata letak dari komposisi 2048 px
         val out = ((LIFE - age) / 180f).coerceIn(0f, 1f)
+        if (p.lvUp) { drawLvUp(c, p, age, out); return }
         val originX = p.x - 1024f * s
         val originY = p.y - 966f * s - 56f * d   // di atas jari supaya tidak tertutup
         for (i in 0..2) {                              // kiri -> tengah -> kanan; kanan paling depan
@@ -300,18 +301,21 @@ class Lv999Trail(d: Float) : Trail(d) {
                 originY + (LAYOUT[b + 1] + LAYOUT[b + 3] / 2f) * s,
                 LAYOUT[b + 2] * s, LAYOUT[b + 3] * s, age - i * 75f, age, out)
         }
-        // "Lv UP" di atas 999, huruf demi huruf dengan animasi yang sama
-        val u = 170f * d / 1344f                       // piksel gambar Lv UP
+    }
+
+    /** "Lv UP" huruf demi huruf, di posisi dan dengan animasi yang sama seperti 999. */
+    private fun drawLvUp(c: Canvas, p: Pop, age: Float, out: Float) {
+        val u = 190f * d / 1344f                       // piksel gambar Lv UP
         for (i in 0..3) {
             val bmp = Lv999Assets.letters[i] ?: continue
             val b = i * 4
             drawSprite(c, bmp, p.x + (LVUP[b] + LVUP[b + 2] / 2f - 672f) * u,
-                p.y - 150f * d + (LVUP[b + 1] + LVUP[b + 3] / 2f - 381f) * u,
+                p.y - 56f * d + (LVUP[b + 1] + LVUP[b + 3] / 2f - 381f) * u,
                 LVUP[b + 2] * u, LVUP[b + 3] * u, age - i * 75f, age, out)
         }
     }
 
-    /** Muncul membesar lalu mengecil, naik, dan berkedip. own = umur sejak sprite ini muncul. */
+    /** Muncul, geser naik, dan berkedip (ukuran tetap). own = umur sejak sprite ini muncul. */
     private fun drawSprite(c: Canvas, bmp: Bitmap, mx: Float, baseY: Float, bw: Float, bh: Float,
                            own: Float, age: Float, out: Float) {
         val k = (own / 110f).coerceIn(0f, 1f)
@@ -319,10 +323,7 @@ class Lv999Trail(d: Float) : Trail(d) {
         // langsung naik sejak muncul, dengan waktunya sendiri
         val up = (own / 700f).coerceIn(0f, 1f)
         val my = baseY - 44f * d * (1f - (1f - up) * (1f - up))
-        val scale = 1f + 0.8f * (1f - k) * (1f - k) + 0.12f * sin(k * Math.PI.toFloat())
-        val w = bw * scale
-        val h = bh * scale
-        rect.set(mx - w / 2, my - h / 2, mx + w / 2, my + h / 2)
+        rect.set(mx - bw / 2, my - bh / 2, mx + bw / 2, my + bh / 2)
         paint.alpha = (255 * k * out).toInt()
         c.drawBitmap(bmp, null, rect, paint)
         val blinking = age > 280f && age < 700f
@@ -340,6 +341,7 @@ class Lv999Trail(d: Float) : Trail(d) {
         /** x, y, lebar, tinggi huruf L, v, U, P pada komposisi Lv UP 1344x756. */
         val LVUP = floatArrayOf(0f, 358f, 343f, 364f, 239f, 268f, 345f, 372f,
             589f, 41f, 448f, 550f, 871f, 113f, 472f, 541f)
+        const val LVUP_CHANCE = 0.25f     // sisanya (75%) keluar 999
         const val TRAIL_MS = 320f
         const val CUBE_MS = 750f
         const val MAX_CUBES = 60
