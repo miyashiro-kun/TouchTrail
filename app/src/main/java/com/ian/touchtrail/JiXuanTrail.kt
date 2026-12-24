@@ -24,7 +24,14 @@ object JiXuanAssets {
     fun init(ctx: Context) { app = ctx.applicationContext }
     private fun load(id: Int): Bitmap? = app?.let { BitmapFactory.decodeResource(it.resources, id) }
     val bird by lazy { load(R.drawable.jixuan_bird_single) }
-    val aura by lazy { load(R.drawable.jixuan_aura_single) }
+    /** Empat frame lidah api (2 x 2), tiap frame seukuran kanvas burung (480 x 460). */
+    val auras by lazy {
+        load(R.drawable.jixuan_aura)?.let { sheet ->
+            val w = sheet.width / 2
+            val h = sheet.height / 2
+            List(4) { Bitmap.createBitmap(sheet, it % 2 * w, it / 2 * h, w, h) }
+        }
+    }
     val gold by lazy { load(R.drawable.jixuan_gold_single) }
     val talisman by lazy { load(R.drawable.jixuan_talisman) }
     val talismanAura by lazy { load(R.drawable.jixuan_talisman_aura) }
@@ -187,8 +194,10 @@ class JiXuanTrail(d: Float) : Trail(d) {
         flap(dt)
         fun wave(ms: Float) = sin((now % 1_000_000L) / ms * 2f * PI.toFloat())
         val s = 190f * d / 440f // bentang sayap 190 dp
-        sprite(c, JiXuanAssets.aura, 3f * wave(900f) * d, s * (1.07f + 0.03f * wave(700f)), 0.5f * alpha)
-        sprite(c, JiXuanAssets.aura, 0f, s * (1f + 0.02f * wave(520f)), alpha)
+        // lidah api berganti tiap 90 ms; bentuk sayapnya ikut mesh yang sama dengan burung
+        val frame = (now / 90L % 4L).toInt()
+        sprite(c, JiXuanAssets.auras?.get((frame + 2) % 4), 3f * wave(900f) * d, s * (1.07f + 0.03f * wave(700f)), 0.5f * alpha)
+        sprite(c, JiXuanAssets.auras?.get(frame), 0f, s * (1f + 0.02f * wave(520f)), alpha)
         sprite(c, JiXuanAssets.bird, 0f, s, alpha)
         sprite(c, JiXuanAssets.gold, 0f, s, alpha * (0.5f + 0.2f * wave(1100f)))
     }
