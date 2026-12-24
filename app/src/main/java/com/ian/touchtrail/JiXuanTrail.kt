@@ -5,10 +5,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.RadialGradient
+import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.Shader
 import android.os.SystemClock
 import kotlin.math.PI
 import kotlin.math.abs
@@ -16,6 +15,7 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.hypot
+import kotlin.math.pow
 import kotlin.math.sin
 
 /** Gambar Ji Xuan. Burung berupa satu gambar yang dikepakkan lewat mesh. Aura dan emas setengah ukuran. */
@@ -57,10 +57,9 @@ class JiXuanTrail(d: Float) : Trail(d) {
     private var spawnIn = 0f
     private class Sucked(val angle: Float, val size: Float) { var age = 0f }
     private val sucked = ArrayList<Sucked>()
-    private val arm = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-    private val core = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        shader = RadialGradient(0f, 0f, 1f, intArrayOf(0xE6FFD978.toInt(), 0x80C8901E.toInt(), 0x00000000), null, Shader.TileMode.CLAMP)
-    }
+    private val ribbonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private val ribbon = Path()
+    private val seed = FloatArray(3) // bentuk spiral, diacak tiap hold
     private val bigBox = RectF(-36f, -92f, 36f, 92f)
 
     /** Umur [age] dan [life] dalam milidetik; kecepatan dalam piksel per detik. */
@@ -86,6 +85,7 @@ class JiXuanTrail(d: Float) : Trail(d) {
             startX = x; startY = y; shownAt = -1L
             holding = true; downAt = SystemClock.uptimeMillis()
             holdAge = -1f; holdLeft = 1f; spawnIn = 0f; sucked.clear()
+            for (i in seed.indices) seed[i] = rnd() * 6.2832f
         } else if (hypot(x - startX, y - startY) > 14f * d) holding = false
     }
 
@@ -206,37 +206,13 @@ class JiXuanTrail(d: Float) : Trail(d) {
         c.save()
         c.translate(startX, startY)
 
-        // inti cahaya dan lengan spiral, berputar sambil mengarah ke pusat
-        c.save()
-        c.scale(75f * d, 75f * d)
-        core.alpha = (255 * alpha).toInt()
-        c.drawCircle(0f, 0f, 1f, core)
-        c.restore()
-        val spin = holdAge * 0.0045f
-        for (k in 0 until 6) {
-            val black = k % 2 == 0
-            var px = 0f
-            var py = 0f
-            for (i in 0..16) {
-                val f = i / 16f // 0 = luar, 1 = pusat
-                val r = (125f - 115f * f) * d * (1f - 0.12f * born)
-                val a = k * 1.0472f + spin + f * 3.6f
-                val qx = cos(a) * r
-                val qy = sin(a) * r
-                if (i > 0) {
-                    val w = sin(f * 3.1416f) * d
-                    arm.color = if (black) 0xFF0C0904.toInt() else 0xFFE0A526.toInt()
-                    arm.alpha = (230 * alpha).toInt()
-                    arm.strokeWidth = w * if (black) 15f else 9f
-                    c.drawLine(px, py, qx, qy, arm)
-                    arm.color = 0xFFFFE08A.toInt()
-                    arm.alpha = (200 * alpha).toInt()
-                    arm.strokeWidth = w * 2.2f
-                    c.drawLine(px, py, qx, qy, arm)
-                }
-                px = qx; py = qy
-            }
-        }
+        // satu lengkungan spiral cair: lima garis seperti paranada Robin, emas dibalut glow hitam
+        val t = holdAge / 1000f
+        val unit = d * (1f - 0.12f * born)
+        for (arm in 0 until ARMS) strand(c, t, arm, 0, unit, 18f, DARK, alpha)
+        for (arm in 0 until ARMS) for (l in -1..1) strand(c, t, arm, l, unit, 4.5f, DARK, alpha)
+        for (arm in 0 until ARMS) for (l in -1..1) strand(c, t, arm, l, unit, if (l == 0) 3f else 1.4f, GOLD, alpha)
+        for (arm in 0 until ARMS) strand(c, t, arm, 0, unit, 1f, SHINE, alpha)
 
         // jimat tersedot: mendekat ke pusat sambil menyusut
         spawnIn -= dt
@@ -287,6 +263,34 @@ class JiXuanTrail(d: Float) : Trail(d) {
         image.alpha = (255 * alpha * born).toInt()
         JiXuanAssets.talismanBig?.let { c.drawBitmap(it, null, bigBox, image) }
         c.restore()
+    }
+
+    /** Satu garis spiral 1,15 putaran; jari-jari, sudut, dan jarak antar garis bergelombang acak. */
+    private fun strand(c: Canvas, t: Float, arm: Int, line: Int, unit: Float, width: Float, color: Int, alpha: Float) {
+        val s1 = seed[0] + arm * 2.3f // tiap lengan punya gelombang sendiri
+        val s2 = seed[1] + arm * 4.1f
+        val s3 = seed[2] + arm * 1.7f
+        val turn = arm * 6.2832f / ARMS
+        ribbonPaint.color = color
+        for (n in 0 until 24) {
+            val mid = (n + 0.5f) / 24f
+            val k = ((mid - 0.5f) / 0.5f).coerceIn(0f, 1f) // ekor luar memudar
+            val thin = (1f - k * k * (3f - 2f * k)) * (mid / 0.12f).coerceAtMost(1f) // ujung meruncing, tetap pekat
+            if (thin <= 0.05f) continue
+            ribbonPaint.strokeWidth = width * thin * d
+            ribbon.rewind()
+            for (j in 0..6) {
+                val f = (n + j / 6f) / 24f
+                val angle = turn + f * 7.2257f - t * 2.4f + 0.22f * sin(f * 5f + t * 1.6f + s3)
+                var r = 26f * (155f / 26f).pow(f) * (1f + 0.17f * sin(f * 7f - t * 2.1f + s1) + 0.09f * sin(f * 13f + t * 3.2f + s2))
+                r += line * 5.5f * (0.4f + f) * (1f + 0.6f * sin(f * 9f - t * 2.7f + line * 0.8f + s2))
+                val x = cos(angle) * r * unit
+                val y = sin(angle) * r * unit
+                if (j == 0) ribbon.moveTo(x, y) else ribbon.lineTo(x, y)
+            }
+            ribbonPaint.alpha = (255 * alpha).toInt()
+            c.drawPath(ribbon, ribbonPaint)
+        }
     }
 
     private fun degrees(dx: Float, dy: Float) = Math.toDegrees(atan2(dx, -dy).toDouble()).toFloat()
@@ -347,6 +351,10 @@ class JiXuanTrail(d: Float) : Trail(d) {
 
     private companion object {
         const val HOLD_MS = 220L
+        const val ARMS = 3
+        val DARK = 0xFF0A0702.toInt()
+        val GOLD = 0xFFEEB026.toInt()
+        val SHINE = 0xFFFFF0B4.toInt()
         const val SUCK_MS = 800f
         const val EMERGE_MS = 1600f
         const val FLAP_MS = 1200L // satu kepakan
