@@ -34,7 +34,8 @@ const FEATHER_MS: f32 = 1600.0;
 const DROP_MS: f32 = 1300.0;
 const SPARK_MS: f32 = 650.0;
 const EMBLEM_MS: f32 = 1100.0;
-const MAX_TILT: f32 = 0.28; // kemiringan 3D tongkat, sekitar 16 derajat
+const MAX_TILT: f32 = 0.24; // kemiringan 3D tongkat, sekitar 14 derajat
+const ROLL: f32 = 7.0; // derajat
 const DEPTH: f32 = 700.0; // jarak kamera dalam piksel gambar
 const EMBLEM_SIZE: f32 = 114.0; // 40% lebih kecil dari 190
 const EMBLEM_TILT: f32 = 30.0; // derajat, searah jarum jam
@@ -223,6 +224,7 @@ pub struct Melody {
     dropped: P, // tempat bulu terakhir dijatuhkan
     parts: Vec<Part>,
     lean: P, // kemiringan tongkat: vektor -1..1 searah geseran
+    aim: P,
     last: P, // posisi kursor di frame sebelumnya
     ribbon: Option<Ribbon>, // milik lambang klik yang sedang tampil
 }
@@ -396,7 +398,7 @@ impl Melody {
             notes: note_shapes(), star: star_shape(), piano: Piano::default(), step: 0,
             ears: Spectrum::new(d), level: [0.0; BANDS], usual: [0.0; BANDS],
             pressed: false, holding: false, moved: false, down_at: 0.0, start: (0.0, 0.0),
-            head: None, shown_at: None, released_at: None, dropped: (0.0, 0.0), parts: vec![], lean: (0.0, 0.0), last: (0.0, 0.0), ribbon: None,
+            head: None, shown_at: None, released_at: None, dropped: (0.0, 0.0), parts: vec![], lean: (0.0, 0.0), aim: (0.0, 0.0), last: (0.0, 0.0), ribbon: None,
         }
     }
 
@@ -467,19 +469,17 @@ impl Melody {
             if !self.holding || (!self.moved && self.real - self.down_at < HOLD_MS) { return; }
             self.shown_at = Some(now);
             self.dropped = self.start;
-            (self.lean, self.last) = ((0.0, 0.0), head);
+            (self.lean, self.aim, self.last) = ((0.0, 0.0), (0.0, 0.0), head);
         }
-        // condong ke arah geseran; kembali tegak saat kursor diam
-        if real_dt > 0.0 {
-            let full = 800.0 * self.d * real_dt; // jarak per frame untuk kemiringan penuh
-            let (mut tx, mut ty) = ((head.0 - self.last.0) / full, (head.1 - self.last.1) / full);
-            let len = tx.hypot(ty);
-            if len > 1.0 { tx /= len; ty /= len; }
-            let k = (real_dt / 0.12).min(1.0);
-            self.lean.0 += (tx - self.lean.0) * k;
-            self.lean.1 += (ty - self.lean.1) * k;
-            self.last = head;
+        // condong ke arah geseran terakhir, bertahan selama tombol ditahan
+        let (dx, dy) = (head.0 - self.last.0, head.1 - self.last.1);
+        let len = dx.hypot(dy);
+        if len > 10.0 * self.d { // abaikan getaran kecil
+            (self.aim, self.last) = ((dx / len, dy / len), head);
         }
+        let k = (real_dt / 0.12).clamp(0.0, 1.0);
+        self.lean.0 += (self.aim.0 - self.lean.0) * k;
+        self.lean.1 += (self.aim.1 - self.lean.1) * k;
         if self.holding && (head.0 - self.dropped.0).hypot(head.1 - self.dropped.1) > 60.0 * self.d {
             self.dropped = head;
             self.shed(head);
@@ -654,7 +654,8 @@ impl Melody {
             staff.draw_pixmap(0, 0, layer.as_ref(), &smooth, turn, None);
         }
         // (194, 215) = tengah tongkat di dalam gambar
-        let ts = Transform::from_scale(scale, scale).post_translate(x - 194.0 * scale, y - 215.0 * scale + float);
+        let ts = Transform::from_scale(scale, scale).post_translate(x - 194.0 * scale, y - 215.0 * scale + float)
+            .post_concat(Transform::from_rotate_at(self.lean.0 * ROLL, x, y + float)); // puncak ikut condong
         let p = PixmapPaint { opacity: alpha, ..smooth };
         let staff = tilted(staff, self.lean);
         pm.draw_pixmap(0, 0, staff.as_ref(), &p, ts, None);
