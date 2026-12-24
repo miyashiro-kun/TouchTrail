@@ -1,5 +1,5 @@
 //! LV.999: port dari Lv999Trail.kt. Tidak bergantung pada Windows.
-//! Klik: "999" muncul kiri-tengah-kanan, berkedip sambil naik.
+//! Klik: "999" dan "Lv UP" muncul beruntun, berkedip sambil naik.
 //! Tahan/geser: sayap di kursor dengan light trail dan kubus energi.
 use crate::mask::{solid, Rng};
 use std::{collections::VecDeque, f32::consts::{PI, TAU}};
@@ -20,6 +20,9 @@ const LAYOUT: [f32; 12] = [36.0, 956.0, 540.0, 620.0, 496.0, 620.0, 736.0, 920.0
 const SRC_W: f32 = 2618.0;
 const CX: f32 = 1288.0;
 const CY: f32 = 778.0;
+/// x, y, lebar, tinggi huruf L, v, U, P pada komposisi Lv UP 1344x756.
+const LVUP: [f32; 16] = [0.0, 358.0, 343.0, 364.0, 239.0, 268.0, 345.0, 372.0,
+    589.0, 41.0, 448.0, 550.0, 871.0, 113.0, 472.0, 541.0];
 const PIVOT: [f32; 6] = [1130.0, 665.0, 1040.0, 790.0, 1165.0, 815.0];
 const TIP: [f32; 6] = [390.0, 110.0, 340.0, 815.0, 510.0, 1355.0];
 const SWING: [f32; 3] = [31.0, 30.0, 26.0];
@@ -31,6 +34,10 @@ const SHADE: [f32; 6] = [0.1, 0.0, 0.55, 0.0, 0.3, 0.2];
 
 macro_rules! webp {
     ($name:literal) => { load(include_bytes!(concat!("../assets/lv999_", $name, ".webp"))) };
+}
+
+macro_rules! lvup {
+    ($name:literal) => { load(include_bytes!(concat!("../assets/lvup_", $name, ".webp"))) };
 }
 
 fn load(bytes: &[u8]) -> Pixmap {
@@ -65,6 +72,8 @@ pub struct Lv999 {
     real: f32, // milidetik asli, untuk membedakan klik dan tahan
     digits: [Pixmap; 3],
     flashes: [Pixmap; 3],
+    letters: [Pixmap; 4], // L, v, U, P
+    letter_flashes: [Pixmap; 4],
     blades: [Pixmap; 3],
     gaps: [Pixmap; 3],
     glows: [Pixmap; 3],
@@ -139,7 +148,10 @@ impl Lv999 {
     pub fn new(d: f32, seed: u32) -> Self {
         let digits = [webp!("0"), webp!("1"), webp!("2")];
         let flashes = [whiten(&digits[0]), whiten(&digits[1]), whiten(&digits[2])];
+        let letters = [lvup!("0"), lvup!("1"), lvup!("2"), lvup!("3")];
+        let letter_flashes = [0, 1, 2, 3].map(|i| whiten(&letters[i]));
         Lv999 {
+            letters, letter_flashes,
             d, rng: Rng(seed | 1), now: 0.0, real: 0.0, digits, flashes,
             blades: [webp!("blade0"), webp!("blade1"), webp!("blade2")],
             gaps: [webp!("gap0"), webp!("gap1"), webp!("gap2")],
@@ -255,7 +267,7 @@ impl Lv999 {
             .chain(self.history.iter().map(|g| g.p))
             .flat_map(move |p| [(p.0 - 180.0 * d, p.1 - 180.0 * d), (p.0 + 180.0 * d, p.1 + 180.0 * d)]);
         let pops = self.pops.iter()
-            .flat_map(move |q| [(q.p.0 - 130.0 * d, q.p.1 - 200.0 * d), (q.p.0 + 130.0 * d, q.p.1 + 40.0 * d)]);
+            .flat_map(move |q| [(q.p.0 - 130.0 * d, q.p.1 - 280.0 * d), (q.p.0 + 130.0 * d, q.p.1 + 40.0 * d)]);
         let now = self.now;
         let cubes = self.cubes.iter().map(move |c| {
             let t = now - c.born;
@@ -368,25 +380,38 @@ impl Lv999 {
     fn draw_pop(&self, pm: &mut Pixmap, (px, py): P, age: f32) {
         let d = self.d;
         let s = 170.0 * d / 1976.0;
-        let out = ((LIFE - age) / 180.0).clamp(0.0, 1.0);
-        let blinking = age > 280.0 && age < 700.0;
-        let phase = ((age - 280.0) / 70.0) as i32 % 2; // 3 kali kedip
         let (origin_x, origin_y) = (px - 1024.0 * s, py - 966.0 * s - 56.0 * d); // di atas kursor
         for i in 0..3 { // kiri -> tengah -> kanan; kanan paling depan
-            let k = ((age - i as f32 * 75.0) / 110.0).clamp(0.0, 1.0);
-            if k <= 0.0 { continue; }
-            let up = ((age - i as f32 * 75.0) / 700.0).clamp(0.0, 1.0);
-            let rise = 44.0 * d * (1.0 - (1.0 - up) * (1.0 - up));
-            let scale = 1.0 + 0.8 * (1.0 - k) * (1.0 - k) + 0.12 * (k * PI).sin();
             let b = i * 4;
-            let (w, h) = (LAYOUT[b + 2] * s * scale, LAYOUT[b + 3] * s * scale);
-            let mx = origin_x + (LAYOUT[b] + LAYOUT[b + 2] / 2.0) * s;
-            let my = origin_y + (LAYOUT[b + 1] + LAYOUT[b + 3] / 2.0) * s - rise;
-            let rect = [mx - w / 2.0, my - h / 2.0, w, h];
-            blit(pm, &self.digits[i], rect, Transform::identity(), k * out, BlendMode::SourceOver);
-            if blinking && phase == 0 {
-                blit(pm, &self.flashes[i], rect, Transform::identity(), 170.0 / 255.0 * out, BlendMode::SourceOver);
-            }
+            let (w, h) = (LAYOUT[b + 2] * s, LAYOUT[b + 3] * s);
+            let c = (origin_x + LAYOUT[b] * s + w / 2.0, origin_y + LAYOUT[b + 1] * s + h / 2.0);
+            self.draw_sprite(pm, (&self.digits[i], &self.flashes[i]), c, (w, h), age - i as f32 * 75.0, age);
+        }
+        // "Lv UP" di atas 999, huruf demi huruf dengan animasi yang sama
+        let u = 170.0 * d / 1344.0; // piksel gambar Lv UP
+        for i in 0..4 {
+            let b = i * 4;
+            let (w, h) = (LVUP[b + 2] * u, LVUP[b + 3] * u);
+            let c = (px + (LVUP[b] - 672.0) * u + w / 2.0, py - 150.0 * d + (LVUP[b + 1] - 381.0) * u + h / 2.0);
+            self.draw_sprite(pm, (&self.letters[i], &self.letter_flashes[i]), c, (w, h), age - i as f32 * 75.0, age);
+        }
+    }
+
+    /// Muncul membesar lalu mengecil, naik, dan berkedip. own = umur sejak sprite ini muncul.
+    fn draw_sprite(&self, pm: &mut Pixmap, (img, flash): (&Pixmap, &Pixmap), (mx, base_y): P,
+                   (bw, bh): P, own: f32, age: f32) {
+        let k = (own / 110.0).clamp(0.0, 1.0);
+        if k <= 0.0 { return; }
+        let out = ((LIFE - age) / 180.0).clamp(0.0, 1.0);
+        let up = (own / 700.0).clamp(0.0, 1.0);
+        let my = base_y - 44.0 * self.d * (1.0 - (1.0 - up) * (1.0 - up));
+        let scale = 1.0 + 0.8 * (1.0 - k) * (1.0 - k) + 0.12 * (k * PI).sin();
+        let (w, h) = (bw * scale, bh * scale);
+        let rect = [mx - w / 2.0, my - h / 2.0, w, h];
+        blit(pm, img, rect, Transform::identity(), k * out, BlendMode::SourceOver);
+        let blinking = age > 280.0 && age < 700.0;
+        if blinking && ((age - 280.0) / 70.0) as i32 % 2 == 0 { // 3 kali kedip
+            blit(pm, flash, rect, Transform::identity(), 170.0 / 255.0 * out, BlendMode::SourceOver);
         }
     }
 }
