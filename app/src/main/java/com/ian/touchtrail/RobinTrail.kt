@@ -8,6 +8,7 @@ import android.media.AudioTrack
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
+import kotlin.random.Random
 import kotlin.math.*
 
 private const val TAU = (2.0 * PI).toFloat()
@@ -512,9 +513,17 @@ class RobinTrail(d: Float) : Trail(d) {
  */
 private class Ribbon(private val u: Float) {
     private val seg = 104f * u / (N - 1)
-    // mulai terayun ke kiri, sehingga mengibas ke kanan saat muncul
-    private val x = FloatArray(N) { -sin(SWING) * seg * it }
-    private val y = FloatArray(N) { cos(SWING) * seg * it }
+    // gerak diacak tiap ketukan: arah kibasan, sudut awal, dan pola angin
+    private val side = if (Random.nextBoolean()) 1f else -1f
+    private val swing = 0.1f + 0.6f * Random.nextFloat()      // radian
+    private val breeze = 0.15f + 0.45f * Random.nextFloat()
+    private val gust = 0.1f + 0.3f * Random.nextFloat()
+    private val period = 90f + 130f * Random.nextFloat()
+    private val curl = 0.3f + 0.6f * Random.nextFloat()
+    private val phase = TAU * Random.nextFloat()
+    // mulai terayun ke sisi berlawanan, sehingga mengibas ke arah angin saat muncul
+    private val x = FloatArray(N) { -sin(side * swing) * seg * it }
+    private val y = FloatArray(N) { cos(swing) * seg * it }
     private val ox = x.copyOf()
     private val oy = y.copyOf()
     private var time = 0f
@@ -525,7 +534,7 @@ private class Ribbon(private val u: Float) {
             time += DT
             val g = 0.004f * u * DT * DT
             for (i in 1 until N) {
-                val wind = 0.4f + 0.18f * sin(time / 160f - i * 0.5f)
+                val wind = side * (breeze + gust * sin(time / period - i * curl + phase))
                 val vx = (x[i] - ox[i]) * 0.94f
                 val vy = (y[i] - oy[i]) * 0.94f
                 ox[i] = x[i]
@@ -624,6 +633,5 @@ private class Ribbon(private val u: Float) {
         const val N = 11
         const val STAR = 3
         const val DT = 8f
-        const val SWING = 0.25f // radian
     }
 }
