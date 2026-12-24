@@ -19,7 +19,7 @@ const OUTER: f32 = 250.0;
 const TURNS: f32 = 2.5;
 const CHUNKS: usize = 36; // potongan garis, supaya ujungnya bisa memudar halus
 const STEPS: usize = 8; // titik per potongan
-const SPIRAL_NOTES: usize = 26;
+const SPIRAL_NOTES: usize = 14;
 const JUMP: f32 = 4.5; // loncatan not terjauh, dalam jarak antar garis
 const TWINKLES: usize = 34; // kelap-kelip di sepanjang garis
 // kepakan sayap bawah; titik putar dalam piksel gambar 400x400
@@ -40,7 +40,7 @@ const EMBLEM_TILT: f32 = 30.0; // derajat, searah jarum jam
 const RIB_N: usize = 11; // titik di garis tengah
 const RIB_STAR: usize = 3; // titik tempat bintang perak
 const RIB_DT: f32 = 8.0; // langkah simulasi, milidetik
-const RIB_SWING: f32 = 0.7; // ayunan awal, radian
+const RIB_SWING: f32 = 0.25; // ayunan awal, radian
 const MAX_PARTS: usize = 160;
 
 const PURPLE: Rgb = [170, 80, 255];
@@ -99,10 +99,10 @@ impl Ribbon {
             self.time += RIB_DT;
             let g = 0.004 * self.d * RIB_DT * RIB_DT;
             for i in 1..RIB_N {
-                let wind = 0.45 + 0.7 * (self.time / 90.0 - i as f32 * 0.8).sin();
+                let wind = 0.4 + 0.18 * (self.time / 160.0 - i as f32 * 0.5).sin();
                 let (at, old) = (self.p[i], self.old[i]);
                 self.old[i] = at;
-                self.p[i] = (at.0 + (at.0 - old.0) * 0.97 + g * wind, at.1 + (at.1 - old.1) * 0.97 + g);
+                self.p[i] = (at.0 + (at.0 - old.0) * 0.94 + g * wind, at.1 + (at.1 - old.1) * 0.94 + g);
             }
             for _ in 0..6 {
                 for i in 0..RIB_N - 1 { self.link(i, i + 1, seg, 1.0); }
@@ -424,7 +424,7 @@ impl Melody {
             self.shown_at = Some(now);
             self.dropped = self.start;
         }
-        if self.holding && (head.0 - self.dropped.0).hypot(head.1 - self.dropped.1) > 24.0 * self.d {
+        if self.holding && (head.0 - self.dropped.0).hypot(head.1 - self.dropped.1) > 60.0 * self.d {
             self.dropped = head;
             self.shed(head);
         }
@@ -457,7 +457,7 @@ impl Melody {
         let size = self.rng.r(14.0, 24.0) * d;
         self.add(Kind::Feather, at, v, size);
         self.sparks(at, 2, 26.0);
-        if self.rng.f() < 0.45 {
+        if self.rng.f() < 0.3 {
             let at = (x + self.rng.r(-55.0, 55.0) * d, y + self.rng.r(-30.0, 30.0) * d);
             let v = (self.rng.r(-0.05, 0.05) * d, self.rng.r(-0.06, 0.01) * d);
             let size = self.rng.r(3.5, 5.0) * d;
