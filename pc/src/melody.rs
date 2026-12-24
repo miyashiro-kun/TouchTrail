@@ -42,7 +42,6 @@ const EMBLEM_TILT: f32 = 30.0; // derajat, searah jarum jam
 const RIB_N: usize = 11; // titik di garis tengah
 const RIB_STAR: usize = 3; // titik tempat bintang perak
 const RIB_DT: f32 = 8.0; // langkah simulasi, milidetik
-const RIB_SWING: f32 = 0.25; // ayunan awal, radian
 const MAX_PARTS: usize = 160;
 
 const PURPLE: Rgb = [170, 80, 255];
@@ -84,14 +83,25 @@ struct Ribbon {
     p: [P; RIB_N],
     old: [P; RIB_N],
     time: f32,
+    side: f32,   // arah kibasan: 1 atau -1
+    breeze: f32,
+    gust: f32,
+    period: f32,
+    curl: f32,
+    phase: f32,
 }
 
 impl Ribbon {
-    fn new(d: f32) -> Self {
+    fn new(d: f32, rng: &mut Rng) -> Self {
+        // gerak diacak tiap klik: arah kibasan, sudut awal, dan pola angin
+        let side = if rng.f() < 0.5 { 1.0 } else { -1.0 };
+        let swing = rng.r(0.1, 0.7); // radian
+        let (breeze, gust) = (rng.r(0.15, 0.6), rng.r(0.1, 0.4));
+        let (period, curl, phase) = (rng.r(90.0, 220.0), rng.r(0.3, 0.9), rng.r(0.0, TAU));
         let seg = 104.0 * d / (RIB_N - 1) as f32;
-        // mulai terayun ke kiri, sehingga mengibas ke kanan saat muncul
-        let p: [P; RIB_N] = std::array::from_fn(|i| (-RIB_SWING.sin() * seg * i as f32, RIB_SWING.cos() * seg * i as f32));
-        Ribbon { d, p, old: p, time: 0.0 }
+        // mulai terayun ke sisi berlawanan, sehingga mengibas ke arah angin saat muncul
+        let p: [P; RIB_N] = std::array::from_fn(|i| (-(side * swing).sin() * seg * i as f32, swing.cos() * seg * i as f32));
+        Ribbon { d, p, old: p, time: 0.0, side, breeze, gust, period, curl, phase }
     }
 
     /// Majukan simulasi sampai waktu `t` (ms) dengan langkah tetap.
@@ -101,7 +111,7 @@ impl Ribbon {
             self.time += RIB_DT;
             let g = 0.004 * self.d * RIB_DT * RIB_DT;
             for i in 1..RIB_N {
-                let wind = 0.4 + 0.18 * (self.time / 160.0 - i as f32 * 0.5).sin();
+                let wind = self.side * (self.breeze + self.gust * (self.time / self.period - i as f32 * self.curl + self.phase).sin());
                 let (at, old) = (self.p[i], self.old[i]);
                 self.old[i] = at;
                 self.p[i] = (at.0 + (at.0 - old.0) * 0.94 + g * wind, at.1 + (at.1 - old.1) * 0.94 + g);
@@ -516,7 +526,7 @@ impl Melody {
         self.piano.play(TUNE[self.step]);
         self.step = (self.step + 1) % TUNE.len();
         self.parts.retain(|q| !matches!(q.kind, Kind::Emblem)); // satu lambang saja saat klik beruntun
-        self.ribbon = Some(Ribbon::new(d)); // pita baru untuk tiap klik
+        self.ribbon = Some(Ribbon::new(d, &mut self.rng)); // pita baru untuk tiap klik
         self.add(Kind::Emblem, (x, y), (0.0, 0.0), EMBLEM_SIZE * d);
         let count = 2 + (self.rng.f() * 3.0) as usize;
         for i in 0..count {
