@@ -52,6 +52,10 @@ object Prefs {
     fun musicEq(c: Context) = sp(c).getBoolean("music_eq", false)
     fun setMusicEq(c: Context, v: Boolean) { sp(c).edit().putBoolean("music_eq", v).apply() }
 
+    /** true bila layanan aksesibilitas kami yang menyalakan. */
+    fun weEnabledA11y(c: Context) = sp(c).getBoolean("we_enabled_a11y", false)
+    fun setWeEnabledA11y(c: Context, v: Boolean) { sp(c).edit().putBoolean("we_enabled_a11y", v).apply() }
+
     /** true bila Show taps bawaan tadi menyala lalu kami matikan (supaya bisa dikembalikan). */
     fun weDisabledTaps(c: Context) = sp(c).getBoolean("we_disabled_taps", false)
     fun setWeDisabledTaps(c: Context, v: Boolean) { sp(c).edit().putBoolean("we_disabled_taps", v).apply() }
