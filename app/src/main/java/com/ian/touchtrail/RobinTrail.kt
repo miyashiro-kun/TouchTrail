@@ -113,6 +113,8 @@ class RobinTrail(d: Float) : Trail(d) {
     private var leanY = 0f
     private var lastX = 0f
     private var lastY = 0f
+    private var aimX = 0f // arah geseran terakhir, bertahan selama jari ditahan
+    private var aimY = 0f
     private val lean = Matrix()
     private val level = FloatArray(MusicLevel.BANDS)
     private val usual = FloatArray(MusicLevel.BANDS)
@@ -171,7 +173,7 @@ class RobinTrail(d: Float) : Trail(d) {
     override fun render(c: Canvas, now: Long, dt: Long) {
         if (shownAt < 0L && holding && head() != null && (moved || SystemClock.uptimeMillis() - downAt >= HOLD_MS)) {
             shownAt = now
-            leanX = 0f; leanY = 0f; lastX = x; lastY = y
+            leanX = 0f; leanY = 0f; aimX = 0f; aimY = 0f; lastX = x; lastY = y
         }
         val alpha = fade(now)
         if (shownAt >= 0L && strokes.isNotEmpty() && alpha > 0f) {
@@ -197,15 +199,16 @@ class RobinTrail(d: Float) : Trail(d) {
     /** Condongkan tongkat ke arah geseran; kembali tegak saat jari diam. */
     private fun follow(dt: Long) {
         if (dt <= 0L) return
-        val full = 0.8f * d * dt // jarak per frame untuk kemiringan penuh
-        var tx = (x - lastX) / full
-        var ty = (y - lastY) / full
-        lastX = x; lastY = y
-        val len = hypot(tx, ty)
-        if (len > 1f) { tx /= len; ty /= len }
+        val dx = x - lastX // lastX/lastY = titik acuan arah
+        val dy = y - lastY
+        val moveLen = hypot(dx, dy)
+        if (moveLen > 10f * d) { // abaikan getaran kecil jari
+            aimX = dx / moveLen; aimY = dy / moveLen
+            lastX = x; lastY = y
+        }
         val k = min(dt / 120f, 1f)
-        leanX += (tx - leanX) * k
-        leanY += (ty - leanY) * k
+        leanX += (aimX - leanX) * k
+        leanY += (aimY - leanY) * k
     }
 
     /** Perspektif di sekitar tengah tongkat (194, 215): sisi yang searah geseran menjauh. */
@@ -224,6 +227,7 @@ class RobinTrail(d: Float) : Trail(d) {
             p * ux, p * uy, 1f))
         lean.preTranslate(-194f, -215f)
         lean.postTranslate(194f, 215f)
+        lean.postRotate(leanX * ROLL, 194f, 215f) // puncak ikut condong ke kiri/kanan
         return lean
     }
 
@@ -479,7 +483,8 @@ class RobinTrail(d: Float) : Trail(d) {
 
     private companion object {
         const val HOLD_MS = 220L
-        const val MAX_TILT = 0.28f // radian, sekitar 16 derajat
+        const val MAX_TILT = 0.24f // radian, sekitar 14 derajat
+        const val ROLL = 7f        // derajat
         const val DEPTH = 700f     // jarak kamera dalam piksel gambar; makin kecil makin terasa 3D
         const val GOLD_NOTE = 0
         const val FEATHER = 1
