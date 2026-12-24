@@ -34,6 +34,8 @@ const FEATHER_MS: f32 = 1600.0;
 const DROP_MS: f32 = 1300.0;
 const SPARK_MS: f32 = 650.0;
 const EMBLEM_MS: f32 = 1100.0;
+const MAX_TILT: f32 = 0.28; // kemiringan 3D tongkat, sekitar 16 derajat
+const DEPTH: f32 = 700.0; // jarak kamera dalam piksel gambar
 const EMBLEM_SIZE: f32 = 114.0; // 40% lebih kecil dari 190
 const EMBLEM_TILT: f32 = 30.0; // derajat, searah jarum jam
 // pita di bawah lambang
@@ -210,6 +212,8 @@ pub struct Melody {
     released_at: Option<f32>,
     dropped: P, // tempat bulu terakhir dijatuhkan
     parts: Vec<Part>,
+    lean: P, // kemiringan tongkat: vektor -1..1 searah geseran
+    last: P, // posisi kursor di frame sebelumnya
     ribbon: Option<Ribbon>, // milik lambang klik yang sedang tampil
 }
 
@@ -231,6 +235,36 @@ fn sway(a: P, b: P, k: f32) -> Transform {
     let (nx, ny) = (-uy, ux);
     let na = nx * a.0 + ny * a.1;
     Transform::from_row(1.0 + k * ux * nx, k * uy * nx, k * ux * ny, 1.0 + k * uy * ny, -k * ux * na, -k * uy * na)
+}
+
+/// Perspektif di sekitar tengah tongkat (194, 215): sisi yang searah geseran menjauh.
+/// tiny-skia tidak punya transformasi perspektif, jadi tiap piksel tujuan dicari asalnya.
+fn tilted(src: Pixmap, lean: P) -> Pixmap {
+    let len = lean.0.hypot(lean.1);
+    if len < 0.01 { return src; }
+    let (ux, uy) = (lean.0 / len, lean.1 / len);
+    let angle = len.min(1.0) * MAX_TILT;
+    let (s, c) = angle.sin_cos();
+    let (w, h) = (src.width() as usize, src.height() as usize);
+    let Some(mut out) = Pixmap::new(src.width(), src.height()) else { return src };
+    let from = src.data();
+    for (i, px) in out.data_mut().chunks_exact_mut(4).enumerate() {
+        let (x, y) = ((i % w) as f32 - 194.0, (i / w) as f32 - 215.0);
+        let (par, perp) = (x * ux + y * uy, y * ux - x * uy);
+        let a = par * DEPTH / (DEPTH * c - par * s);
+        let b = perp * (DEPTH + a * s) / DEPTH;
+        let (sx, sy) = (a * ux - b * uy + 194.0, a * uy + b * ux + 215.0);
+        if sx < 0.0 || sy < 0.0 || sx >= (w - 1) as f32 || sy >= (h - 1) as f32 { continue; }
+        let (x0, y0) = (sx as usize, sy as usize);
+        let (fx, fy) = (sx - x0 as f32, sy - y0 as f32);
+        let at = (y0 * w + x0) * 4;
+        for n in 0..4 {
+            let top = from[at + n] as f32 * (1.0 - fx) + from[at + 4 + n] as f32 * fx;
+            let bottom = from[at + w * 4 + n] as f32 * (1.0 - fx) + from[at + w * 4 + 4 + n] as f32 * fx;
+            px[n] = (top * (1.0 - fy) + bottom * fy + 0.5) as u8;
+        }
+    }
+    out
 }
 
 /// Kepala not: oval miring.
@@ -352,7 +386,7 @@ impl Melody {
             notes: note_shapes(), star: star_shape(), piano: Piano::default(), step: 0,
             ears: Spectrum::new(d), level: [0.0; BANDS], usual: [0.0; BANDS],
             pressed: false, holding: false, moved: false, down_at: 0.0, start: (0.0, 0.0),
-            head: None, shown_at: None, released_at: None, dropped: (0.0, 0.0), parts: vec![], ribbon: None,
+            head: None, shown_at: None, released_at: None, dropped: (0.0, 0.0), parts: vec![], lean: (0.0, 0.0), last: (0.0, 0.0), ribbon: None,
         }
     }
 
@@ -423,6 +457,18 @@ impl Melody {
             if !self.holding || (!self.moved && self.real - self.down_at < HOLD_MS) { return; }
             self.shown_at = Some(now);
             self.dropped = self.start;
+            (self.lean, self.last) = ((0.0, 0.0), head);
+        }
+        // condong ke arah geseran; kembali tegak saat kursor diam
+        if real_dt > 0.0 {
+            let full = 800.0 * self.d * real_dt; // jarak per frame untuk kemiringan penuh
+            let (mut tx, mut ty) = ((head.0 - self.last.0) / full, (head.1 - self.last.1) / full);
+            let len = tx.hypot(ty);
+            if len > 1.0 { tx /= len; ty /= len; }
+            let k = (real_dt / 0.12).min(1.0);
+            self.lean.0 += (tx - self.lean.0) * k;
+            self.lean.1 += (ty - self.lean.1) * k;
+            self.last = head;
         }
         if self.holding && (head.0 - self.dropped.0).hypot(head.1 - self.dropped.1) > 60.0 * self.d {
             self.dropped = head;
@@ -600,6 +646,7 @@ impl Melody {
         // (194, 215) = tengah tongkat di dalam gambar
         let ts = Transform::from_scale(scale, scale).post_translate(x - 194.0 * scale, y - 215.0 * scale + float);
         let p = PixmapPaint { opacity: alpha, ..smooth };
+        let staff = tilted(staff, self.lean);
         pm.draw_pixmap(0, 0, staff.as_ref(), &p, ts, None);
     }
 
