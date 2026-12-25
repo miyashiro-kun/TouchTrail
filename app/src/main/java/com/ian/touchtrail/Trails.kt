@@ -39,6 +39,7 @@ enum class SpecialTrail(val id: String, val title: String, val desc: String) {
     YUGIOH("yugioh", "Yu-Gi-Oh! Card Trail", "Kartu Yu-Gi-Oh! keluar satu per satu di sepanjang goresanmu dengan kilau kecil, lalu melayang pelan sambil terbalik dan berputar acak. Sisi belakang memakai punggung kartu Duel Monsters, sisi depan gambar kartu acak dari database YGOPRODeck. Tiap kartu beraura sesuai atributnya (angin, api, air, tanah, cahaya, kegelapan, Divine, Spell, Trap) berupa glow lembut dan sedikit partikel. Setelah beberapa saat kartu pecah berkeping-keping."),
     MASK("mask", "Aeon Aha", "Topeng keluar satu per satu di sepanjang goresanmu dengan sedikit konfeti merah putih, melayang sambil terbalik dan berputar, lalu pecah jadi konfeti."),
     LV999("lv999", "LV.999", "Ketuk: angka 999 (sesekali Lv UP) muncul beruntun lalu berkedip naik seperti skor game. Tahan: sayap energi muncul di jari, geser untuk meninggalkan jejak cahaya."),
+    KUPU("kupu", "Firefly", "Ketuk: bros pita dengan empat sayap kupu-kupu dan pita panjang berkibar. Tahan diam: jam berapi hitam-ungu. Geser: sayap lemas seperti kain yang tertinggal dan mengayun, dengan kupu-kupu kecil."),
     ROBIN("robin", "Robin", "Ketuk: not emas berkilau dan nada piano berurutan. Tahan: tongkat bersayap muncul dengan spiral paranada yang mengikuti irama musik, geser untuk menjatuhkan bulu dan not."),
     JIXUAN("jixuan", "Ji Xuan", "Geser: burung hitam berurat emas mengepak di jarimu, diselimuti aura asap hitam, menjatuhkan jimat emas. Tahan: pusaran hitam emas menyedot jimat ke pusat, lalu muncul jimat besar beraura."),
     KAMEHAMEHA("kamehameha", "Kamehameha", "Sinar Kamehameha bergaya cel shading dengan nyala api biru berujung halus, pita spiral, dan petir biru yang mengikuti goresanmu.");
@@ -56,12 +57,13 @@ enum class SpecialTrail(val id: String, val title: String, val desc: String) {
             YUGIOH -> YugiohTrail(density)
             MASK -> MaskTrail(density)
             LV999 -> Lv999Trail(density)
+            KUPU -> KupuTrail(density)
             ROBIN -> RobinTrail(density)
             JIXUAN -> JiXuanTrail(density)
             KAMEHAMEHA -> KamehamehaTrail(density)
         }
         // Yu-Gi-Oh! dan topeng tidak punya pilihan warna: warnanya selalu asli
-        trail.configure(if (this == YUGIOH || this == MASK || this == LV999 || this == ROBIN || this == JIXUAN) cfg.copy(hue = 0) else cfg)
+        trail.configure(if (this == YUGIOH || this == MASK || this == LV999 || this == KUPU || this == ROBIN || this == JIXUAN) cfg.copy(hue = 0) else cfg)
         return trail
     }
 
@@ -106,6 +108,9 @@ abstract class Trail(protected val d: Float) {
     protected val auraEnabled: Boolean get() = cfg.aura
     protected val amount: Float get() = cfg.amount
     protected val speed: Float get() = cfg.speed
+    protected val clockSize: Float get() = cfg.clock
+    protected val brosSize: Float get() = cfg.bros
+    protected val wingSize: Float get() = cfg.wing
 
     /** Warna kontras terhadap latar (putih di wallpaper gelap, gelap di wallpaper terang). */
     var ink: Int = Color.WHITE

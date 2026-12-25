@@ -4,8 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.os.SystemClock
@@ -64,9 +64,6 @@ class JiXuanTrail(d: Float) : Trail(d) {
     private var spawnIn = 0f
     private class Sucked(val angle: Float, val size: Float) { var age = 0f }
     private val sucked = ArrayList<Sucked>()
-    private val ribbonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-    private val ribbon = Path()
-    private val seed = FloatArray(3) // bentuk spiral, diacak tiap hold
     private val bigBox = RectF(-36f, -92f, 36f, 92f)
 
     /** Umur [age] dan [life] dalam milidetik; kecepatan dalam piksel per detik. */
@@ -92,7 +89,6 @@ class JiXuanTrail(d: Float) : Trail(d) {
             startX = x; startY = y; shownAt = -1L
             holding = true; downAt = SystemClock.uptimeMillis()
             holdAge = -1f; holdLeft = 1f; spawnIn = 0f; sucked.clear()
-            for (i in seed.indices) seed[i] = rnd() * 6.2832f
         } else if (hypot(x - startX, y - startY) > 14f * d) holding = false
     }
 
@@ -215,13 +211,13 @@ class JiXuanTrail(d: Float) : Trail(d) {
         c.save()
         c.translate(startX, startY)
 
-        // satu lengkungan spiral cair: lima garis seperti paranada Robin, emas dibalut glow hitam
+        // pusaran api hitam emas, muncul membesar lalu sedikit mengecil saat jimat besar lahir
         val t = holdAge / 1000f
-        val unit = d * (1f - 0.12f * born)
-        for (arm in 0 until ARMS) strand(c, t, arm, 0, unit, 18f, DARK, alpha)
-        for (arm in 0 until ARMS) for (l in -1..1) strand(c, t, arm, l, unit, 4.5f, DARK, alpha)
-        for (arm in 0 until ARMS) for (l in -1..1) strand(c, t, arm, l, unit, if (l == 0) 3f else 1.4f, GOLD, alpha)
-        for (arm in 0 until ARMS) strand(c, t, arm, 0, unit, 1f, SHINE, alpha)
+        paintVortex(t)
+        val half = 210f * d * (0.6f + 0.4f * smooth(holdAge / 350f)) * (1f - 0.12f * born)
+        fireBox.set(-half, -half, half, half)
+        image.alpha = (255 * alpha).toInt()
+        c.drawBitmap(fireBitmap, null, fireBox, image)
 
         // jimat tersedot: mendekat ke pusat sambil menyusut
         spawnIn -= dt
@@ -249,6 +245,63 @@ class JiXuanTrail(d: Float) : Trail(d) {
         c.restore()
     }
 
+    // jari-jari dan arah tiap piksel pusaran tidak berubah, jadi dihitung sekali
+    private val polar by lazy {
+        val half = VORTEX / 2f
+        FloatArray(VORTEX * VORTEX * 2).also { a ->
+            for (i in 0 until VORTEX * VORTEX) {
+                val x = (i % VORTEX + 0.5f - half) / half
+                val y = (i / VORTEX + 0.5f - half) / half
+                a[i * 2] = hypot(x, y)
+                a[i * 2 + 1] = atan2(y, x) / TAU
+            }
+        }
+    }
+    private val firePixels by lazy { IntArray(VORTEX * VORTEX) }
+    private val fireBitmap by lazy { Bitmap.createBitmap(VORTEX, VORTEX, Bitmap.Config.ARGB_8888) }
+    private val fireBox = RectF()
+
+    private fun smooth(v: Float): Float {
+        val k = v.coerceIn(0f, 1f)
+        return k * k * (3f - 2f * k)
+    }
+
+    /**
+     * Pusaran api hitam emas, sejenis dengan api jam Firefly tetapi penuh sampai ke tengah.
+     * Jari-jari 1.0 = tepi kanvas. Seluruh pola berputar searah jarum jam.
+     */
+    private fun paintVortex(time: Float) {
+        val spin = time * SPIN // putaran per detik
+        for (i in firePixels.indices) {
+            firePixels[i] = 0
+            val r = polar[i * 2]
+            if (r >= 1f) continue
+            val turn = polar[i * 2 + 1] - spin
+            // lidah api dipelintir menurut jari-jari dan menjalar ke luar
+            val a = FireNoise.sample((turn + r * 0.55f) * 512f, r * 150f - time * 55f)
+            val b = FireNoise.sample((turn + r * 0.9f) * 768f, r * 230f - time * 90f + 90f)
+            // di dekat pusat koordinat sudut akan mengerucut, jadi dipakai pusaran pada bidang datar
+            val angle = (turn + r * 0.8f) * TAU
+            val core = FireNoise.sample(r * cos(angle) * 150f + 37f, r * sin(angle) * 150f - time * 12f)
+            val blend = smooth((r - 0.08f) / 0.4f)
+            val flame = core + (a * 0.65f + b * 0.35f - core) * blend
+            // tepi luar bergerigi; bagian dalam penuh tanpa lubang
+            val reach = 0.68f + (flame - 0.5f) * 0.9f
+            val body = smooth((reach + 0.17f - r) / 0.3f) * smooth((1f - r) / 0.1f)
+            val alpha = maxOf(minOf(1f, body * (0.75f + 1.3f * smooth((flame - 0.3f) / 0.4f))),
+                0.97f * smooth((0.62f - r) / 0.2f))
+            if (alpha <= 0.004f) continue
+            // hitam -> perunggu tua -> emas -> emas pucat di inti lidah
+            val heat = smooth((flame - 0.41f) / 0.3f) * (1f - 0.3f * smooth((r - 0.7f) / 0.3f))
+            val k = heat * 2.999f
+            val n = k.toInt()
+            val f = k - n
+            fun ch(j: Int) = (STOPS[n * 3 + j] + (STOPS[n * 3 + 3 + j] - STOPS[n * 3 + j]) * f).toInt()
+            firePixels[i] = Color.argb((alpha * 255f).toInt(), ch(0), ch(1), ch(2))
+        }
+        fireBitmap.setPixels(firePixels, 0, VORTEX, 0, 0, VORTEX, VORTEX)
+    }
+
     /** Jimat besar di pusat, beraura asap hitam emas yang sama dengan jejak geser. */
     private fun drawBig(c: Canvas, born: Float, alpha: Float) {
         val t = holdAge / 1000f
@@ -272,34 +325,6 @@ class JiXuanTrail(d: Float) : Trail(d) {
         image.alpha = (255 * alpha * born).toInt()
         JiXuanAssets.talismanBig?.let { c.drawBitmap(it, null, bigBox, image) }
         c.restore()
-    }
-
-    /** Satu garis spiral 1,15 putaran; jari-jari, sudut, dan jarak antar garis bergelombang acak. */
-    private fun strand(c: Canvas, t: Float, arm: Int, line: Int, unit: Float, width: Float, color: Int, alpha: Float) {
-        val s1 = seed[0] + arm * 2.3f // tiap lengan punya gelombang sendiri
-        val s2 = seed[1] + arm * 4.1f
-        val s3 = seed[2] + arm * 1.7f
-        val turn = arm * 6.2832f / ARMS
-        ribbonPaint.color = color
-        for (n in 0 until 24) {
-            val mid = (n + 0.5f) / 24f
-            val k = ((mid - 0.5f) / 0.5f).coerceIn(0f, 1f) // ekor luar memudar
-            val thin = (1f - k * k * (3f - 2f * k)) * (mid / 0.12f).coerceAtMost(1f) // ujung meruncing, tetap pekat
-            if (thin <= 0.05f) continue
-            ribbonPaint.strokeWidth = width * thin * d
-            ribbon.rewind()
-            for (j in 0..6) {
-                val f = (n + j / 6f) / 24f
-                val angle = turn + f * 7.2257f - t * 2.4f + 0.22f * sin(f * 5f + t * 1.6f + s3)
-                var r = 26f * (155f / 26f).pow(f) * (1f + 0.17f * sin(f * 7f - t * 2.1f + s1) + 0.09f * sin(f * 13f + t * 3.2f + s2))
-                r += line * 5.5f * (0.4f + f) * (1f + 0.6f * sin(f * 9f - t * 2.7f + line * 0.8f + s2))
-                val x = cos(angle) * r * unit
-                val y = sin(angle) * r * unit
-                if (j == 0) ribbon.moveTo(x, y) else ribbon.lineTo(x, y)
-            }
-            ribbonPaint.alpha = (255 * alpha).toInt()
-            c.drawPath(ribbon, ribbonPaint)
-        }
     }
 
     private fun degrees(dx: Float, dy: Float) = Math.toDegrees(atan2(dx, -dy).toDouble()).toFloat()
@@ -360,10 +385,10 @@ class JiXuanTrail(d: Float) : Trail(d) {
 
     private companion object {
         const val HOLD_MS = 220L
-        const val ARMS = 3
-        val DARK = 0xFF0A0702.toInt()
-        val GOLD = 0xFFEEB026.toInt()
-        val SHINE = 0xFFFFF0B4.toInt()
+        const val VORTEX = 200            // sisi kanvas pusaran (piksel)
+        const val SPIN = 0.32f           // putaran pusaran per detik
+        const val TAU = 6.2831855f
+        val STOPS = floatArrayOf(8f, 5f, 1f, 92f, 54f, 2f, 238f, 176f, 38f, 255f, 240f, 180f)
         const val SUCK_MS = 800f
         const val EMERGE_MS = 1600f
         const val FLAP_MS = 1200L // satu kepakan

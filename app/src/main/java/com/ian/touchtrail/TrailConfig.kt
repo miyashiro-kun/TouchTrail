@@ -14,6 +14,7 @@ import kotlin.math.sin
  * - [fade]   : kecepatan memudar setelah jari diangkat. 2.0 = hilang dua kali lebih cepat.
  * - [hue]    : putaran warna 0..359 derajat; 0 = warna asli.
  * - [aura]   : glow dan partikel atribut pada Yu-Gi-Oh! Card Trail.
+ * - [clock], [bros], [wing] : ukuran jam, bros, dan sayap pada Firefly.
  */
 data class TrailConfig(
     val size: Float = 1f,
@@ -22,11 +23,14 @@ data class TrailConfig(
     val hue: Int = 0,
     val aura: Boolean = true,
     val amount: Float = 1f,       // jumlah partikel (Robin, Ji Xuan)
-    val speed: Float = 1f         // kecepatan kepakan (Ji Xuan)
+    val speed: Float = 1f,        // kecepatan kepakan (Ji Xuan)
+    val clock: Float = 1f,        // ukuran jam (Firefly)
+    val bros: Float = 1f,         // ukuran bros saat ketuk (Firefly)
+    val wing: Float = 1f          // ukuran sayap (Firefly)
 ) {
     val isDefault: Boolean get() = this == DEFAULT
 
-    fun encode(): String = String.format(Locale.US, "%.2f,%.2f,%.2f,%d,%d,%.2f,%.2f", size, length, fade, hue, if (aura) 1 else 0, amount, speed)
+    fun encode(): String = String.format(Locale.US, "%.2f,%.2f,%.2f,%d,%d,%.2f,%.2f,%.2f,%.2f,%.2f", size, length, fade, hue, if (aura) 1 else 0, amount, speed, clock, bros, wing)
 
     /** Filter warna pemutar hue; null bila warna bawaan. Dibuat sekali per konfigurasi. */
     val colorFilter: ColorMatrixColorFilter? by lazy {
@@ -49,7 +53,10 @@ data class TrailConfig(
                     (p[3].toInt() % 360 + 360) % 360,
                     p.getOrNull(4) != "0",         // simpanan lama (4 nilai) = aura menyala
                     p.getOrNull(5)?.toFloat()?.coerceIn(0.25f, MAX) ?: 1f,
-                    p.getOrNull(6)?.toFloat()?.coerceIn(0.25f, MAX) ?: 1f
+                    p.getOrNull(6)?.toFloat()?.coerceIn(0.25f, MAX) ?: 1f,
+                    p.getOrNull(7)?.toFloat()?.coerceIn(MIN, MAX) ?: 1f,
+                    p.getOrNull(8)?.toFloat()?.coerceIn(MIN, MAX) ?: 1f,
+                    p.getOrNull(9)?.toFloat()?.coerceIn(MIN, MAX) ?: 1f
                 )
             } catch (_: Exception) { DEFAULT }
         }
