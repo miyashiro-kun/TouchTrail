@@ -3,6 +3,7 @@
 mod config;
 mod input;
 mod jixuan;
+mod kupu;
 mod lv999;
 mod mask;
 mod melody;
@@ -28,7 +29,7 @@ use windows_sys::Win32::{
 };
 
 fn config() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("TouchTrail").join("trail9.txt"))
+    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("TouchTrail").join("trail10.txt"))
 }
 
 fn read(p: PathBuf) -> Option<usize> {
@@ -38,8 +39,9 @@ fn read(p: PathBuf) -> Option<usize> {
 fn load() -> usize {
     config()
         .and_then(|p| {
-            // pilihan versi lama (trail6, trail7, trail8) digeser mengikuti urutan baru
+            // pilihan versi lama (trail6 s.d. trail9) digeser mengikuti urutan baru
             read(p.clone()).or_else(|| {
+                let ninth = read(p.with_file_name("trail9.txt")).or_else(|| {
                 let eighth = read(p.with_file_name("trail8.txt")).or_else(|| {
                     let seventh = read(p.with_file_name("trail7.txt"))
                         .or_else(|| read(p.with_file_name("trail6.txt")).map(|i| if i >= 1 { i + 1 } else { i }));
@@ -48,6 +50,9 @@ fn load() -> usize {
                 });
                 // Ji Xuan disisipkan di indeks 3
                 eighth.map(|i| if i >= 3 { i + 1 } else { i })
+                });
+                // Kupu Waktu disisipkan di indeks 2, setelah LV.999
+                ninth.map(|i| if i >= 2 { i + 1 } else { i })
             })
         })
         .filter(|&i| i < trails::LIST.len())
@@ -144,6 +149,7 @@ fn main() {
         let mut ball = rasengan::Rasengan::new(scale, seed);
         let mut cards = ygo::Ygo::new(scale, seed);
         let mut wings = lv999::Lv999::new(scale, seed);
+        let mut kupu = kupu::Kupu::new(scale, seed);
         let mut spec = spectrum::Spectrum::new(scale);
         let mut bird = jixuan::JiXuan::new(scale, seed);
         let mut melody = melody::Melody::new(scale, seed);
@@ -195,6 +201,7 @@ fn main() {
                 ball.set_scale(d);
                 spec.set_scale(d);
                 wings.set_scale(d);
+                kupu.set_scale(d);
                 melody.set_scale(d);
                 bird.set_scale(d);
             }
@@ -206,6 +213,8 @@ fn main() {
             ball.update(t);
             spec.update(t);
             wings.update(t, dt);
+            if kind == trails::KUPU { kupu.sizes = [cfg.clock, cfg.bros, cfg.wing]; }
+            kupu.update(t, dt);
             melody.update(t, dt);
             (bird.amount, bird.speed) = (cfg.amount, cfg.speed);
             bird.update(t);
@@ -305,6 +314,7 @@ fn main() {
                 ball.clear();
                 spec.clear();
                 wings.clear();
+                kupu.clear();
                 melody.clear();
                 bird.clear();
             } else if kind == trails::YUGIOH && !showing {
@@ -321,6 +331,7 @@ fn main() {
                     match kind {
                         0 => masks.drag(x, y, !was_down),
                         trails::LV999 => wings.drag(x, y, !was_down),
+                        trails::KUPU => kupu.drag(x, y, !was_down),
                         trails::YUGIOH => cards.drag(x, y, !was_down),
                         trails::RASENGAN => ball.drag(x, y, !was_down),
                         trails::SPECTRUM => spec.drag(x, y, !was_down),
@@ -332,7 +343,7 @@ fn main() {
                 was_down = is_down;
             }
 
-            let found = bounds(&masks, fx.points().chain(cards.points()).chain(ball.points()).chain(spec.points()).chain(wings.points()).chain(melody.points()).chain(bird.points()), 70.0 * scale * size);
+            let found = bounds(&masks, fx.points().chain(cards.points()).chain(ball.points()).chain(spec.points()).chain(wings.points()).chain(kupu.points()).chain(melody.points()).chain(bird.points()), 70.0 * scale * size);
             let active = found.is_some();
             // Mode OBS: ukuran tetap selayar utama, dan sekali digambar kosong saat efek habis
             let frame = if !obs {
@@ -351,6 +362,7 @@ fn main() {
                         ball.draw(&mut pm, x as f32, y as f32);
                         spec.draw(&mut pm, x as f32, y as f32);
                         wings.draw(&mut pm, x as f32, y as f32);
+                        kupu.draw(&mut pm, x as f32, y as f32);
                         melody.draw(&mut pm, x as f32, y as f32);
                         bird.draw(&mut pm, x as f32, y as f32);
                         present(hwnd, &pm, x, y);

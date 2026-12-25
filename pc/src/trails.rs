@@ -4,21 +4,23 @@ use std::f32::consts::TAU;
 use tiny_skia::*;
 
 pub const LV999: usize = 1;
-pub const YUGIOH: usize = 4;
-pub const RASENGAN: usize = 5;
-pub const SPECTRUM: usize = 9;
-pub const MELODY: usize = 2;
-pub const JIXUAN: usize = 3;
-const DRAGON: usize = 6;
-const HOLE: usize = 7;
-const CRACK: usize = 8;
-const STORM: usize = 10;
-const SAKURA: usize = 11;
+pub const KUPU: usize = 2;
+pub const MELODY: usize = 3;
+pub const JIXUAN: usize = 4;
+pub const YUGIOH: usize = 5;
+pub const RASENGAN: usize = 6;
+const DRAGON: usize = 7;
+const HOLE: usize = 8;
+const CRACK: usize = 9;
+pub const SPECTRUM: usize = 10;
+const STORM: usize = 11;
+const SAKURA: usize = 12;
 
 /// Nama dan warna aksen.
-pub const LIST: [(&str, [u8; 3]); 12] = [
+pub const LIST: [(&str, [u8; 3]); 13] = [
     ("Aeon Aha", [224, 32, 44]),
     ("LV.999", [212, 92, 255]),
+    ("Firefly", [70, 225, 200]),
     ("Robin", [255, 205, 110]),
     ("Ji Xuan", [232, 178, 52]),
     ("Yu-Gi-Oh!", [201, 166, 107]),

@@ -37,7 +37,8 @@ enum Hit { Tab(usize), Min, Tray, Max, Close, Card(usize), Dot(usize), Apply, To
 #[derive(Clone, Copy, PartialEq)]
 enum Press { Slider(usize), Card(usize, f32) } // Card: indeks dan x awal
 
-const SLIDERS: [&str; 5] = ["Ukuran", "Panjang jejak", "Waktu fade", "Partikel", "Kepakan"];
+const SLIDERS: [&str; 8] = ["Ukuran", "Panjang jejak", "Waktu fade", "Partikel", "Kepakan",
+    "Ukuran jam", "Ukuran bros tap", "Ukuran sayap"];
 
 struct View {
     kind: usize, enabled: bool, cfg: Cfg, tab: usize, focus: usize, pos: f32,
@@ -93,6 +94,12 @@ fn decode(bytes: &[u8]) -> Option<Pixmap> {
     Some(pm)
 }
 
+/// Sampul pilihan pengguna; bila tidak ada, sampul bawaan (kalau trailnya punya).
+fn cover(i: usize) -> Option<Pixmap> {
+    cover_path(i).and_then(|p| std::fs::read(p).ok()).and_then(|b| decode(&b))
+        .or_else(|| (i == crate::trails::KUPU).then(|| decode(include_bytes!("../assets/kupu_cover.webp"))).flatten())
+}
+
 /// Tinggi area carousel.
 fn car_h(v: &View) -> f32 { (v.h - BAR - 200.0).clamp(240.0, 360.0) }
 
@@ -130,11 +137,15 @@ fn zones(v: &View) -> Vec<(Hit, [f32; 4])> {
     } else {
         let [x, y, pw, _] = panel(v);
         z.push((Hit::Toggle, [x + 16.0, y + 16.0, pw - 32.0, 56.0]));
-        // Ji Xuan punya lima slider: dua kolom, jadi tinggi panel tetap
-        let two = v.kind == crate::trails::JIXUAN;
-        let (n, cols) = if two { (5, 2) } else { (3, 1) };
+        // lebih dari tiga slider: dua kolom, jadi tinggi panel tetap
+        let fields: &[usize] = match v.kind {
+            crate::trails::JIXUAN => &[0, 1, 2, 3, 4],
+            crate::trails::KUPU => &[0, 1, 2, 5, 6, 7],
+            _ => &[0, 1, 2],
+        };
+        let cols = if fields.len() > 3 { 2 } else { 1 };
         let cw = (pw - 32.0 - (cols - 1) as f32 * 16.0) / cols as f32;
-        z.extend((0..n).map(|i| (Hit::Slider(i), [x + 16.0 + (i % cols) as f32 * (cw + 16.0), y + 162.0 + (i / cols) as f32 * 64.0, cw, 32.0])));
+        z.extend(fields.iter().enumerate().map(|(i, &field)| (Hit::Slider(field), [x + 16.0 + (i % cols) as f32 * (cw + 16.0), y + 162.0 + (i / cols) as f32 * 64.0, cw, 32.0])));
         z.push((Hit::Reset, [x + pw - 200.0, y + 364.0, 180.0, 36.0]));
         z.push((Hit::Auto, [x + 16.0, y + 412.0, pw - 32.0, 56.0]));
     }
@@ -161,7 +172,7 @@ pub unsafe fn create(kind: usize) {
     {
         let mut v = VIEW.lock().unwrap();
         (v.kind, v.focus, v.pos) = (kind, kind, kind as f32);
-        v.covers = (0..LIST.len()).map(|i| std::fs::read(cover_path(i)?).ok().and_then(|b| decode(&b))).collect();
+        v.covers = (0..LIST.len()).map(cover).collect();
         v.logo = decode(include_bytes!("../assets/icon.png"));
         v.auto = autostart();
     }
@@ -478,7 +489,7 @@ unsafe fn cover_menu(hwnd: HWND, i: usize) {
     GetCursorPos(&mut p);
     let id = TrackPopupMenu(menu, TPM_RETURNCMD, p.x + 8, p.y + 8, 0, hwnd, null());
     DestroyMenu(menu);
-    if id == 2 && std::fs::remove_file(&path).is_ok() { VIEW.lock().unwrap().covers[i] = None; }
+    if id == 2 && std::fs::remove_file(&path).is_ok() { VIEW.lock().unwrap().covers[i] = cover(i); }
     if id == 1 {
         let filter = wide("Gambar\0*.png;*.jpg;*.jpeg;*.webp\0");
         let mut file = [0u16; 1024];
