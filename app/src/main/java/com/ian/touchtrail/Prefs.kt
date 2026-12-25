@@ -58,6 +58,10 @@ object Prefs {
     fun robinVolume(c: Context) = sp(c).getFloat("robin_volume", 1f)
     fun setRobinVolume(c: Context, v: Float) { sp(c).edit().putFloat("robin_volume", v).apply() }
 
+    /** true selama pengguna ingin trail menyala; dipakai untuk menghidupkan lagi setelah proses dimatikan sistem. */
+    fun keepOn(c: Context) = sp(c).getBoolean("keep_on", false)
+    fun setKeepOn(c: Context, v: Boolean) { sp(c).edit().putBoolean("keep_on", v).apply() }
+
     /** true bila layanan aksesibilitas kami yang menyalakan. */
     fun weEnabledA11y(c: Context) = sp(c).getBoolean("we_enabled_a11y", false)
     fun setWeEnabledA11y(c: Context, v: Boolean) { sp(c).edit().putBoolean("we_enabled_a11y", v).apply() }

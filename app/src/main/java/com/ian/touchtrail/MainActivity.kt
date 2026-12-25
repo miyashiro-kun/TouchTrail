@@ -860,8 +860,19 @@ class MainActivity : AppCompatActivity() {
 
     private fun startOrReload() {
         if (!Settings.canDrawOverlays(this)) { toast(L.t("Beri izin tampil di atas aplikasi lain dulu")); openOverlay() }
-        else if (TrailService.running) TrailService.reload(this) else TrailService.start(this)
+        else if (TrailService.running) TrailService.reload(this)
+        else { TrailService.start(this); askIgnoreBattery() }
         ui.postDelayed({ refresh() }, 600)
+    }
+
+    /** Minta dikecualikan dari optimasi baterai supaya layanan tidak mudah dimatikan. */
+    @android.annotation.SuppressLint("BatteryLife")
+    private fun askIgnoreBattery() {
+        val pm = getSystemService(PowerManager::class.java)
+        if (pm.isIgnoringBatteryOptimizations(packageName)) return
+        try {
+            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+        } catch (_: Throwable) { }
     }
 
     /** Titik status: hijau aktif, kuning memulai, merah gagal, abu-abu mati. */

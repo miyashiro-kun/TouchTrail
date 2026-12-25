@@ -42,6 +42,10 @@ class TrailAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         instance = this
         onChange?.invoke()
+        // Sistem menyambungkan ulang layanan ini setelah proses dimatikan: hidupkan lagi trail-nya.
+        if (Prefs.keepOn(this) && !TrailService.running) {
+            try { TrailService.start(this) } catch (_: Throwable) { }
+        }
     }
 
     override fun onUnbind(intent: Intent?): Boolean {

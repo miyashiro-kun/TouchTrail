@@ -41,7 +41,7 @@ class TrailService : Service() {
             ContextCompat.startForegroundService(ctx, Intent(ctx, TrailService::class.java))
         }
 
-        fun stop(ctx: Context) { ctx.stopService(Intent(ctx, TrailService::class.java)) }
+        fun stop(ctx: Context) { Prefs.setKeepOn(ctx, false); ctx.stopService(Intent(ctx, TrailService::class.java)) }
 
         /** Terapkan ulang pengaturan ke layanan yang sedang jalan. */
         fun reload(ctx: Context) {
@@ -63,7 +63,7 @@ class TrailService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
+            ACTION_STOP -> { Prefs.setKeepOn(this, false); stopSelf(); return START_NOT_STICKY }
             ACTION_RELOAD -> { if (view != null) { goForeground(); applyPrefs() }; return START_STICKY }
         }
         goForeground()
@@ -75,6 +75,7 @@ class TrailService : Service() {
         if (view == null) {
             if (!addOverlay()) { stopSelf(); return START_NOT_STICKY }
             running = true
+            Prefs.setKeepOn(this, true)
             TrailTileService.refresh(this)
             status = "Memulai..."
             val v = view!!
