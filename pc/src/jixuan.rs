@@ -1,7 +1,7 @@
 //! Ji Xuan: burung hitam berurat emas yang mengepak (satu gambar, ditekuk lewat kode) saat digeser, diselimuti aura asap hitam
 //! dan pendar emas tipis pada uratnya. Saat digeser, kertas jimat hitam berjatuhan di belakangnya. Tidak bergantung pada Windows.
 //! Tahan diam: pusaran hitam emas dan jimat besar. Ketuk belum punya efek.
-use crate::mask::Rng;
+use crate::{kupu::{noise_map, sample, smooth, stretch}, mask::Rng};
 use std::f32::consts::TAU;
 use tiny_skia::*;
 
@@ -11,12 +11,10 @@ const FLAP_MS: f32 = 1200.0; // satu kepakan pada kecepatan 1x
 const COLS: usize = 32; // kisi penekuk sayap
 const ROWS: usize = 20;
 const HOLD_MS: f32 = 220.0;
-const ARMS: i32 = 3; // lengkungan spiral
+const VORTEX: usize = 260; // sisi kanvas pusaran (piksel); diperbesar saat ditempel
+const SPIN: f32 = 0.32;    // putaran pusaran per detik
 const SUCK_MS: f32 = 800.0;
 const EMERGE_MS: f32 = 1600.0;
-const DARK: [u8; 3] = [10, 7, 2];
-const GOLD: [u8; 3] = [238, 176, 38];
-const SHINE: [u8; 3] = [255, 240, 180];
 const FADE_MS: f32 = 450.0;
 const WINGSPAN: f32 = 240.0; // lebar burung di layar (dp)
 /// Ukuran satu frame, dan titik tengah badan di dalamnya.
@@ -47,7 +45,7 @@ pub struct JiXuan {
     spawn_in: f32,
     sucked: Vec<(f32, f32, f32)>, // sudut, ukuran, umur
     big: Pixmap,
-    seed: [f32; 3], // bentuk spiral, diacak tiap hold
+    noise: Vec<f32>, // derau untuk pusaran api
     pressed: bool,
     holding: bool,
     start: P,
@@ -94,7 +92,7 @@ impl JiXuan {
             gold: frames(include_bytes!("../assets/jixuan_gold.webp"), 1, 1).remove(0),
             flapped: Pixmap::new(FW, FH).unwrap(),
             cycle: 0.0, hold_at: None, hold_age: -1.0, hold_fade: 1.0, spawn_in: 0.0, sucked: Vec::new(),
-            seed: [0.0; 3],
+            noise: noise_map(&mut Rng(seed.rotate_left(7) | 1)),
             big: frames(include_bytes!("../assets/jixuan_talisman_big.webp"), 1, 1).remove(0),
             pressed: false, holding: false, start: (0.0, 0.0), head: (0.0, 0.0),
             shown_at: None, released_at: None, heading: 0.0, target: 0.0,
@@ -124,7 +122,6 @@ impl JiXuan {
             (self.hold_at, self.hold_age, self.hold_fade) = (Some(self.now), -1.0, 1.0);
             self.spawn_in = 0.0;
             self.sucked.clear();
-            self.seed = [self.rng.r(0.0, TAU), self.rng.r(0.0, TAU), self.rng.r(0.0, TAU)];
         }
         self.head = (x, y);
         if (x - self.start.0).hypot(y - self.start.1) > 14.0 * self.d { self.hold_at = None; }
@@ -353,45 +350,13 @@ impl JiXuan {
         let d = self.d;
         let (cx, cy) = (self.start.0 - ox, self.start.1 - oy);
         let born = ((self.hold_age - EMERGE_MS) / 400.0).clamp(0.0, 1.0);
-        let ink = |r: u8, g: u8, b: u8, a: f32| {
-            let mut p = Paint::default();
-            p.set_color_rgba8(r, g, b, (a * alpha) as u8);
-            p.anti_alias = true;
-            p
-        };
-        // satu lengkungan spiral cair: lima garis seperti paranada Robin, emas dibalut glow hitam
+        // pusaran api hitam emas, muncul membesar lalu sedikit mengecil saat jimat besar lahir
         let t = self.hold_age / 1000.0;
-        let unit = d * (1.0 - 0.12 * born);
-        let mut strand = |arm: i32, line: i32, width: f32, [r, g, b]: [u8; 3], strength: f32| {
-            let [s1, s2, s3] = self.seed;
-            // tiap lengan punya gelombang sendiri
-            let (s1, s2, s3) = (s1 + arm as f32 * 2.3, s2 + arm as f32 * 4.1, s3 + arm as f32 * 1.7);
-            let turn = arm as f32 * TAU / ARMS as f32;
-            for n in 0..24 {
-                let mid = (n as f32 + 0.5) / 24.0;
-                let k = ((mid - 0.5) / 0.5).clamp(0.0, 1.0); // ekor luar memudar
-                let thin = (1.0 - k * k * (3.0 - 2.0 * k)) * (mid / 0.12).min(1.0); // ujung meruncing, tetap pekat
-                if thin <= 0.05 { continue; }
-                let stroke = Stroke { width: width * thin * d, line_cap: LineCap::Round, ..Default::default() };
-                let mut pb = PathBuilder::new();
-                for j in 0..7 {
-                    let f = (n as f32 + j as f32 / 6.0) / 24.0;
-                    let angle = turn + f * 7.2257 - t * 2.4 + 0.22 * (f * 5.0 + t * 1.6 + s3).sin();
-                    let mut rad = 26.0 * (155.0f32 / 26.0).powf(f)
-                        * (1.0 + 0.17 * (f * 7.0 - t * 2.1 + s1).sin() + 0.09 * (f * 13.0 + t * 3.2 + s2).sin());
-                    rad += line as f32 * 5.5 * (0.4 + f) * (1.0 + 0.6 * (f * 9.0 - t * 2.7 + line as f32 * 0.8 + s2).sin());
-                    let (x, y) = (cx + angle.cos() * rad * unit, cy + angle.sin() * rad * unit);
-                    if j == 0 { pb.move_to(x, y) } else { pb.line_to(x, y) }
-                }
-                if let Some(path) = pb.finish() {
-                    pm.stroke_path(&path, &ink(r, g, b, 255.0 * strength), &stroke, Transform::identity(), None);
-                }
-            }
-        };
-        for arm in 0..ARMS { strand(arm, 0, 18.0, DARK, 1.0); }
-        for arm in 0..ARMS { for l in -1..=1 { strand(arm, l, 4.5, DARK, 1.0); } }
-        for arm in 0..ARMS { for l in -1..=1 { strand(arm, l, if l == 0 { 3.0 } else { 1.4 }, GOLD, 1.0); } }
-        for arm in 0..ARMS { strand(arm, 0, 1.0, SHINE, 1.0); }
+        if let Some(fire) = vortex(&self.noise, t) {
+            let grow = 0.6 + 0.4 * smooth(self.hold_age / 350.0);
+            let side = 420.0 * d * grow * (1.0 - 0.12 * born);
+            stretch(pm, &fire, cx - side / 2.0, cy - side / 2.0, side, alpha, false);
+        }
         for &(angle, size, age) in &self.sucked {
             let f = age / SUCK_MS;
             let r = 130.0 * d * (1.0 - f * f);
@@ -418,6 +383,42 @@ impl JiXuan {
         let ts = base.pre_translate(-36.0, -92.0).pre_scale(72.0 / self.big.width() as f32, 184.0 / self.big.height() as f32);
         blit(pm, &self.big, alpha * born, ts);
     }
+}
+
+/// Pusaran api hitam emas, sejenis dengan api jam Firefly tetapi penuh sampai ke tengah.
+/// Jari-jari 1.0 = tepi kanvas. Seluruh pola berputar searah jarum jam.
+fn vortex(map: &[f32], time: f32) -> Option<Pixmap> {
+    let mut pm = Pixmap::new(VORTEX as u32, VORTEX as u32)?;
+    let half = VORTEX as f32 / 2.0;
+    let spin = time * SPIN; // putaran per detik
+    for (i, px) in pm.data_mut().chunks_exact_mut(4).enumerate() {
+        let x = ((i % VORTEX) as f32 + 0.5 - half) / half;
+        let y = ((i / VORTEX) as f32 + 0.5 - half) / half;
+        let r = x.hypot(y);
+        if r >= 1.0 { continue; }
+        let turn = y.atan2(x) / TAU - spin; // kelipatan 256 membuat sambungannya tidak terlihat
+        // lidah api dipelintir menurut jari-jari dan menjalar ke luar
+        let a = sample(map, (turn + r * 0.55) * 512.0, r * 150.0 - time * 55.0);
+        let b = sample(map, (turn + r * 0.9) * 768.0, r * 230.0 - time * 90.0 + 90.0);
+        // di dekat pusat koordinat sudut akan mengerucut, jadi dipakai pusaran pada bidang datar
+        let (sin, cos) = ((turn + r * 0.8) * TAU).sin_cos();
+        let core = sample(map, r * cos * 150.0 + 37.0, r * sin * 150.0 - time * 12.0);
+        let blend = smooth((r - 0.08) / 0.4);
+        let flame = core + (a * 0.65 + b * 0.35 - core) * blend;
+        // tepi luar bergerigi; bagian dalam penuh tanpa lubang
+        let reach = 0.68 + (flame - 0.5) * 0.9;
+        let body = smooth((reach + 0.17 - r) / 0.3) * smooth((1.0 - r) / 0.1);
+        let alpha = (body * (0.75 + 1.3 * smooth((flame - 0.3) / 0.4))).min(1.0).max(0.97 * smooth((0.62 - r) / 0.2));
+        if alpha <= 0.004 { continue; }
+        // hitam -> perunggu tua -> emas -> emas pucat di inti lidah
+        let heat = smooth((flame - 0.41) / 0.3) * (1.0 - 0.3 * smooth((r - 0.7) / 0.3));
+        let stops = [[8.0, 5.0, 1.0], [92.0, 54.0, 2.0], [238.0, 176.0, 38.0], [255.0, 240.0, 180.0]];
+        let k = heat * 2.999;
+        let (n, f) = (k as usize, k.fract());
+        for c in 0..3 { px[c] = ((stops[n][c] + (stops[n + 1][c] - stops[n][c]) * f) * alpha) as u8; }
+        px[3] = (alpha * 255.0) as u8;
+    }
+    Some(pm)
 }
 
 fn blit(dst: &mut Pixmap, src: &Pixmap, opacity: f32, ts: Transform) {

@@ -62,10 +62,10 @@ fn blit(pm: &mut Pixmap, src: &Pixmap, [x, y, w, h]: [f32; 4], base: Transform, 
 }
 
 const FIRE: usize = 260; // sisi kanvas api (piksel); diperbesar saat ditempel
-const NOISE: usize = 256;
+pub(crate) const NOISE: usize = 256;
 
 /// Derau halus yang tersambung di tepinya (fbm 4 oktaf), nilai 0..1.
-fn noise_map(rng: &mut Rng) -> Vec<f32> {
+pub(crate) fn noise_map(rng: &mut Rng) -> Vec<f32> {
     let mut out = vec![0.0; NOISE * NOISE];
     for (cells, gain) in [(8, 0.5), (16, 0.27), (32, 0.15), (64, 0.08)] {
         let grid: Vec<f32> = (0..cells * cells).map(|_| rng.f()).collect();
@@ -83,7 +83,7 @@ fn noise_map(rng: &mut Rng) -> Vec<f32> {
     out
 }
 
-fn sample(map: &[f32], x: f32, y: f32) -> f32 {
+pub(crate) fn sample(map: &[f32], x: f32, y: f32) -> f32 {
     let (x0, y0) = (x.floor(), y.floor());
     let (fx, fy) = (x - x0, y - y0);
     let at = |dx: i32, dy: i32| {
@@ -127,7 +127,7 @@ fn fire(map: &[f32], time: f32) -> Option<Pixmap> {
 
 /// Tempel api ke persegi (x, y, side). Jauh lebih ringan daripada draw_pixmap berskala
 /// karena piksel kosong langsung dilewati. screen = mode Screen, selain itu SourceOver.
-fn stretch(dst: &mut Pixmap, src: &Pixmap, x: f32, y: f32, side: f32, opacity: f32, screen: bool) {
+pub(crate) fn stretch(dst: &mut Pixmap, src: &Pixmap, x: f32, y: f32, side: f32, opacity: f32, screen: bool) {
     let a = (opacity.clamp(0.0, 1.0) * 256.0) as u32;
     if a == 0 || side < 2.0 { return; }
     let (dw, dh, sw) = (dst.width() as i32, dst.height() as i32, src.width() as usize);
@@ -158,7 +158,7 @@ fn stretch(dst: &mut Pixmap, src: &Pixmap, x: f32, y: f32, side: f32, opacity: f
     }
 }
 
-fn smooth(k: f32) -> f32 { let k = k.clamp(0.0, 1.0); k * k * (3.0 - 2.0 * k) }
+pub(crate) fn smooth(k: f32) -> f32 { let k = k.clamp(0.0, 1.0); k * k * (3.0 - 2.0 * k) }
 
 /// 0 -> 1 dengan sedikit melewati tujuan; s makin besar, makin jauh lewatnya.
 fn back(k: f32, s: f32) -> f32 {
