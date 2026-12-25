@@ -1,7 +1,7 @@
 //! Firefly. Tidak bergantung pada Windows.
 //! Klik: bros pita muncul, empat pita kupu-kupu mengepak, dua pita panjang berkibar seperti kain.
 //! Tahan diam: jam di tengah pusaran api hitam-ungu, dan dua jarum; 1,5 detik kemudian jarum hitam mundur ke 9 lalu lanjut ke kiri sampai 12.
-//! Geser: sayap (gerak sama dengan LV.999), aura hijau-putih, dan kupu-kupu sewarna sayap.
+//! Geser: sayap (kepakan sama dengan LV.999, helainya lemas seperti kain), aura hijau-putih, dan kupu-kupu sewarna sayap.
 use crate::{lv999::upscale2, mask::{solid, Rng}};
 use std::{collections::VecDeque, f32::consts::TAU};
 use tiny_skia::*;
@@ -31,6 +31,13 @@ const BLADE: [[f32; 4]; 3] = [[188.0, 233.0, 319.0, 206.0], [177.0, 235.0, 336.0
 const PIVOT: [P; 3] = [(500.0, 242.0), (490.0, 258.0), (562.0, 268.0)];
 const TIP: [P; 3] = [(200.0, 425.0), (200.0, 800.0), (400.0, 535.0)];
 const SWING: [f32; 3] = [22.0, 11.0, 10.0];
+
+// kain: satuan sama dengan sayap.webp
+const WAVE: [f32; 3] = [32.0, 48.0, 27.0]; // simpangan ujung tiap helai
+const BEND: f32 = 165.0; // lenturan terjauh ujung helai saat diseret
+const PULL: f32 = 85.0; // seberapa cepat lenturan itu tercapai menurut kecepatan geser
+const NODES: [f32; 3] = [0.34, 0.67, 1.0]; // titik kain di sepanjang helai (0 = pangkal)
+const SPRING: [f32; 3] = [21.0, 15.0, 10.5]; // rad/detik; makin ke ujung makin lambat menyusul
 
 macro_rules! webp {
     ($name:literal) => { load(include_bytes!(concat!("../assets/kupu_", $name, ".webp"))) };
@@ -213,6 +220,117 @@ fn cloth(src: &Pixmap, y0: f32, len: f32, age: f32, phase: f32) -> Option<Pixmap
     Some(out)
 }
 
+/// Lenturan satu helai pada satu saat. Pangkal (engsel) diam, makin ke ujung makin lemas.
+struct Sway { pivot: P, axis: P, len: f32, amp: f32, time: f32, phase: f32, bend: [f32; 3] }
+
+impl Sway {
+    /// s: 0 di pangkal, 1 di ujung. Hasil: geseran tegak lurus sumbu helai, dan terang lipatan.
+    fn at(&self, s: f32) -> (f32, f32) {
+        let s = s.clamp(0.0, 1.2);
+        let free = s * s.sqrt(); // pangkal nyaris kaku
+        let slow = self.time / 230.0 - s * 4.4 + self.phase;
+        let fast = self.time / 137.0 - s * 8.5 + self.phase * 2.3;
+        let shift = free * self.amp * (slow.sin() + 0.38 * fast.sin()) + self.curve(s);
+        let shade = 1.0 + 0.17 * s.min(1.0) * (0.75 * slow.cos() + 0.25 * fast.cos());
+        (shift, shade)
+    }
+
+    /// Lengkung halus (Catmull-Rom) lewat pangkal dan titik-titik kain.
+    fn curve(&self, s: f32) -> f32 {
+        let [a, b, c] = self.bend;
+        let p = [-a, 0.0, a, b, c, 2.0 * c - b];
+        let x = s.min(1.0) * 3.0;
+        let i = (x as usize).min(2);
+        let t = x - i as f32;
+        let [p0, p1, p2, p3] = [p[i], p[i + 1], p[i + 2], p[i + 3]];
+        0.5 * (2.0 * p1 + (p2 - p0) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t * t
+            + (3.0 * p1 - p0 - 3.0 * p2 + p3) * t * t * t)
+    }
+}
+
+/// Satu titik kain: simpangan tegak lurus helai (satuan sayap.webp) dan kecepatannya per detik.
+#[derive(Clone, Copy, Default)]
+struct Knot { q: f32, v: f32 }
+/// [sisi][helai][titik]
+type Weave<T> = [[[T; 3]; 3]; 2];
+
+/// Lenturkan `src` yang menempati persegi `rect`. Geserannya tegak lurus sumbu, jadi posisi
+/// sepanjang sumbu tidak berubah dan gambar tidak pernah terlipat menimpa dirinya sendiri.
+fn drape(src: &Pixmap, [x, y, w, h]: [f32; 4], sway: &Sway, lit: bool) -> Option<(Pixmap, [f32; 4])> {
+    let (sw, sh) = (src.width() as usize, src.height() as usize);
+    let (kx, ky) = (sw as f32 / w, sh as f32 / h); // piksel aset per satuan
+    let (ax, ay) = sway.axis;
+    let (nx, ny) = (-ay, ax);
+    // tabel menurut posisi sepanjang sumbu, supaya sinus tidak dihitung per piksel
+    const STEPS: usize = 128;
+    let table: [(f32, f32); STEPS + 1] = std::array::from_fn(|i| sway.at(i as f32 / STEPS as f32 * 1.2));
+    // ruang tambahan sebesar geseran terjauh saja, supaya tidak terpotong dan tidak boros
+    let reach = table.iter().fold(0.0f32, |m, t| m.max(t.0.abs()));
+    let (mx, my) = ((reach * nx.abs() * kx).ceil() + 1.0, (reach * ny.abs() * ky).ceil() + 1.0);
+    let (dw, dh) = (sw + 2 * mx as usize, sh + 2 * my as usize);
+    let rect = [x - mx / kx, y - my / ky, dw as f32 / kx, dh as f32 / ky];
+    let mut out = Pixmap::new(dw as u32, dh as u32)?;
+    let from = src.data();
+    // hitungan per piksel memakai bilangan bulat (skala 256) karena dijalankan tiap frame
+    let fixed = table.map(|(shift, shade)| (shift, (shade * 256.0) as u32));
+    let step = ax / kx / sway.len / 1.2 * STEPS as f32; // pertambahan indeks tabel per piksel ke kanan
+    let (du, dv) = (nx * kx, ny * ky);
+    for (j, row) in out.data_mut().chunks_exact_mut(dw * 4).enumerate() {
+        let py = rect[1] + (j as f32 + 0.5) / ky - sway.pivot.1;
+        let qx = rect[0] + 0.5 / kx - sway.pivot.0;
+        let start = (qx * ax + py * ay) / sway.len / 1.2 * STEPS as f32;
+        for (i, px) in row.chunks_exact_mut(4).enumerate() {
+            let t = (start + step * i as f32).clamp(0.0, STEPS as f32);
+            let n = (t as usize).min(STEPS - 1);
+            let shift = fixed[n].0 + (fixed[n + 1].0 - fixed[n].0) * (t - n as f32);
+            let u = i as f32 - mx - shift * du;
+            let v = j as f32 - my - shift * dv;
+            if u <= -1.0 || v <= -1.0 || u >= sw as f32 || v >= sh as f32 { continue; }
+            // digeser 1 dulu supaya pembulatan ke bawah cukup dengan memotong
+            let (u, v) = (((u + 1.0) * 256.0) as usize, ((v + 1.0) * 256.0) as usize);
+            let (a, b) = ((u >> 8) as isize - 1, (v >> 8) as isize - 1);
+            let (fu, fv) = ((u & 255) as u32, (v & 255) as u32);
+            let get = |a: isize, b: isize| -> [u8; 4] {
+                if a < 0 || b < 0 || a >= sw as isize || b >= sh as isize { return [0; 4]; }
+                let p = (b as usize * sw + a as usize) * 4;
+                [from[p], from[p + 1], from[p + 2], from[p + 3]]
+            };
+            let q = [get(a, b), get(a + 1, b), get(a, b + 1), get(a + 1, b + 1)];
+            if q[0][3] | q[1][3] | q[2][3] | q[3][3] == 0 { continue; }
+            let w = [(256 - fu) * (256 - fv), fu * (256 - fv), (256 - fu) * fv, fu * fv];
+            let c: [u32; 4] = std::array::from_fn(|k| {
+                (q[0][k] as u32 * w[0] + q[1][k] as u32 * w[1] + q[2][k] as u32 * w[2] + q[3][k] as u32 * w[3] + 32768) >> 16
+            });
+            let shade = if lit { fixed[n].1 } else { 256 };
+            for k in 0..3 { px[k] = ((c[k] * shade) >> 8).min(c[3]) as u8; }
+            px[3] = c[3] as u8;
+        }
+    }
+    trim(out, rect)
+}
+
+/// Buang tepi yang kosong: menempel piksel transparan tetap memakan waktu.
+fn trim(pm: Pixmap, [x, y, w, h]: [f32; 4]) -> Option<(Pixmap, [f32; 4])> {
+    let (pw, ph) = (pm.width() as usize, pm.height() as usize);
+    let (mut l, mut t, mut r, mut b) = (pw, ph, 0, 0);
+    for (j, row) in pm.data().chunks_exact(pw * 4).enumerate() {
+        let Some(first) = row.chunks_exact(4).position(|p| p[3] != 0) else { continue };
+        let last = row.chunks_exact(4).rposition(|p| p[3] != 0).unwrap_or(first);
+        (l, r) = (l.min(first), r.max(last));
+        (t, b) = (t.min(j), b.max(j));
+    }
+    if l > r { return None; }
+    let (l, t) = (l.saturating_sub(1), t.saturating_sub(1));
+    let (r, b) = ((r + 2).min(pw), (b + 2).min(ph));
+    let cut = pm.as_ref().clone_rect(IntRect::from_xywh(l as i32, t as i32, (r - l) as u32, (b - t) as u32)?)?;
+    let (ux, uy) = (w / pw as f32, h / ph as f32);
+    Some((cut, [x + l as f32 * ux, y + t as f32 * uy, (r - l) as f32 * ux, (b - t) as f32 * uy]))
+}
+
+type Cloth = Option<(Pixmap, [f32; 4])>;
+/// Satu helai yang sudah dilenturkan: cahaya, celah, dan gambarnya.
+struct Sail { glow: Cloth, gap: Cloth, blade: Cloth }
+
 struct Ghost { p: P, t: f32, heading: f32 }
 struct Fly { p: P, v: P, size: f32, phase: f32, born: f32, facing: f32, tint: usize }
 struct Tap { p: P, born: f32 }
@@ -250,6 +368,10 @@ pub struct Kupu {
     moved_at: f32,
     last_spawn: f32,
     history: VecDeque<Ghost>,
+    knots: Weave<Knot>,
+    rest: Option<Weave<P>>, // posisi layar titik kain (tanpa lentur) pada frame lalu
+    gust: f32,    // 0..1, seberapa kencang sayap digeser
+    flutter: f32, // jam gelombang; berjalan lebih cepat saat digeser
     flies: Vec<Fly>,
     taps: Vec<Tap>,
     clock: Option<Clock>,
@@ -274,7 +396,7 @@ impl Kupu {
             pressed: false, holding: false, moved: false, down_at: 0.0, start: (0.0, 0.0),
             head: None, shown_at: None, released_at: None, heading: 0.0, target: 0.0,
             anchor: (0.0, 0.0), moved_at: 0.0, last_spawn: 0.0,
-            history: VecDeque::new(), flies: vec![], taps: vec![], clock: None,
+            history: VecDeque::new(), knots: Default::default(), rest: None, gust: 0.0, flutter: 0.0, flies: vec![], taps: vec![], clock: None,
         }
     }
 
@@ -347,8 +469,10 @@ impl Kupu {
             self.shown_at = Some(now);
             (self.heading, self.target) = (0.0, 0.0);
             (self.anchor, self.moved_at, self.last_spawn) = (self.start, now, now);
+            (self.knots, self.rest, self.gust) = (Default::default(), None, 0.0);
         }
         self.steer(head, dt * 1000.0);
+        self.weave(head, dt * 1000.0);
         self.history.push_back(Ghost { p: head, t: now, heading: self.heading });
         while self.history.front().is_some_and(|g| now - g.t > TRAIL_MS) { self.history.pop_front(); }
 
@@ -370,6 +494,76 @@ impl Kupu {
         }
         let diff = ((self.target - self.heading) % 360.0 + 540.0) % 360.0 - 180.0; // putaran terpendek
         self.heading = (self.heading + diff * (dt_ms / 110.0).clamp(0.0, 1.0)) % 360.0;
+    }
+
+    /// Kain diseret udara: tiap titik ditarik berlawanan dengan arah geraknya sendiri
+    /// (geser maupun putar), lewat pegas kurang redam supaya terlambat lalu mengayun.
+    fn weave(&mut self, head: P, dt_ms: f32) {
+        let Some(shown) = self.shown_at else { return };
+        if dt_ms <= 0.0 { return; }
+        let age = self.now - shown;
+        let scale = wing_scale(self.d * self.sizes[2], age);
+        if scale <= 0.0 { return; }
+        let (sin, cos) = self.heading.to_radians().sin_cos();
+        let turn = |x: f32, y: f32| (x * cos - y * sin, x * sin + y * cos);
+        let mut rest: Weave<P> = Default::default();
+        let mut normal = [[(0.0, 0.0); 3]; 2];
+        for (side, mirror) in [1.0, -1.0].into_iter().enumerate() {
+            for i in 0..3 {
+                let (px, py) = PIVOT[i];
+                let (dx, dy) = (TIP[i].0 - px, TIP[i].1 - py);
+                let (fs, fc) = flap(i, age).to_radians().sin_cos();
+                let (dx, dy) = (dx * fc - dy * fs, dx * fs + dy * fc);
+                let len = dx.hypot(dy);
+                normal[side][i] = turn(mirror * -dy / len, dx / len);
+                for (n, u) in NODES.into_iter().enumerate() {
+                    let (x, y) = turn(mirror * (px + dx * u - CX) * scale, (py + dy * u - CY) * scale);
+                    rest[side][i][n] = (head.0 + x, head.1 + y);
+                }
+            }
+        }
+        let before = self.rest.replace(rest).unwrap_or(rest);
+        let ease = smooth(age / 350.0);
+        let mut fastest = 0.0f32;
+        for side in 0..2 {
+            for i in 0..3 {
+                let (nx, ny) = normal[side][i];
+                for n in 0..3 {
+                    let (now, old) = (rest[side][i][n], before[side][i][n]);
+                    let (vx, vy) = ((now.0 - old.0) / dt_ms, (now.1 - old.1) / dt_ms); // piksel per ms
+                    fastest = fastest.max(vx.hypot(vy) / self.d);
+                    // kecepatan tegak lurus helai, dalam satuan sayap (normal sudah termasuk cerminan)
+                    let across = (vx * nx + vy * ny) / scale;
+                    let goal = -BEND * (across * PULL / BEND).tanh() * NODES[n].powf(1.3) * ease;
+                    let (k, knot) = (SPRING[n], &mut self.knots[side][i][n]);
+                    let mut left = (dt_ms / 1000.0).min(0.1);
+                    while left > 0.0 {
+                        let h = left.min(0.008);
+                        left -= h;
+                        knot.v += ((goal - knot.q) * k * k - knot.v * 2.0 * 0.32 * k) * h;
+                        knot.q = (knot.q + knot.v * h).clamp(-1.25 * BEND, 1.25 * BEND);
+                    }
+                }
+            }
+        }
+        // kencang = gelombang cepat naik, pelan-pelan reda
+        let gust = (fastest / 1.1).min(1.0);
+        let settle = if gust > self.gust { 120.0 } else { 420.0 };
+        self.gust += (gust - self.gust) * (dt_ms / settle).min(1.0);
+        self.flutter += dt_ms * (1.0 + 1.1 * self.gust);
+    }
+
+    /// Lenturan helai ke-i di satu sisi (0 = kiri pada gambar asli, 1 = cerminnya).
+    fn sway(&self, i: usize, side: usize, age: f32) -> Sway {
+        let (px, py) = PIVOT[i];
+        let (dx, dy) = (TIP[i].0 - px, TIP[i].1 - py);
+        let len = dx.hypot(dy);
+        Sway {
+            pivot: PIVOT[i], axis: (dx / len, dy / len), len, time: self.flutter,
+            amp: WAVE[i] * smooth(age / 500.0) * (0.75 + 0.9 * self.gust),
+            phase: i as f32 * 1.9 + side as f32 * 0.8,
+            bend: self.knots[side][i].map(|k| k.q),
+        }
     }
 
     fn spawn_fly(&mut self, (x, y): P, age: f32) {
@@ -409,7 +603,7 @@ impl Kupu {
         let area = move |p: P, x: f32, up: f32, down: f32| [(p.0 - x * d, p.1 - up * d), (p.0 + x * d, p.1 + down * d)];
         let wing = self.shown_at.and(self.head).into_iter()
             .chain(self.history.iter().map(|g| g.p))
-            .flat_map(move |p| area(p, 210.0 * wing, 210.0 * wing, 210.0 * wing));
+            .flat_map(move |p| area(p, 300.0 * wing, 300.0 * wing, 300.0 * wing));
         let taps = self.taps.iter().flat_map(move |t| area(t.p, 130.0 * bros, 130.0 * bros, 270.0 * bros));
         let clock = self.clock.iter().flat_map(move |c| area(c.p, 260.0 * jam, 260.0 * jam, 260.0 * jam));
         let flies = self.flies.iter().map(move |f| self.fly_at(f));
@@ -430,6 +624,25 @@ impl Kupu {
         let alpha = fade * (age / 220.0 * 2.0).min(1.0);
         let s = wing_scale(d * self.sizes[2], age);
 
+        // lenturkan sekali per frame; bayangan jejak memakai bentuk yang sama
+        // tiap helai dikerjakan di utas sendiri supaya frame tetap ringan
+        let sails: [[Sail; 3]; 2] = std::thread::scope(|scope| {
+            [0, 1].map(|side| [0, 1, 2].map(|i| {
+                let sway = self.sway(i, side, age);
+                let (glow, gap, blade) = (&self.glows[i], &self.gaps[i], &self.blades[i]);
+                scope.spawn(move || {
+                    let [bx, by, bw, bh] = BLADE[i];
+                    let grow = |m: f32| [bx - m, by - m, bw + 2.0 * m, bh + 2.0 * m];
+                    Sail {
+                        glow: drape(glow, grow(110.0), &sway, false),
+                        gap: drape(gap, grow(40.0), &sway, false),
+                        blade: drape(blade, BLADE[i], &sway, true),
+                    }
+                })
+            }))
+            .map(|side| side.map(|job| job.join().expect("utas kain gagal")))
+        });
+
         // urutan lapisan: aura -> celah transparan -> sayap (aura cukup setengah resolusi)
         let Some(mut layer) = Pixmap::new(pm.width() / 2 + 1, pm.height() / 2 + 1) else { return };
         let half = |p: P| ((p.0 - ox) / 2.0, (p.1 - oy) / 2.0);
@@ -441,32 +654,30 @@ impl Kupu {
             last = g.p;
             ghosts += 1;
             let q = (1.0 - (now - g.t) / TRAIL_MS).max(0.0);
-            self.draw_wing(&mut layer, half(g.p), g.heading, s / 2.0, age, 0.42 * q * alpha, Pass::Glow);
+            self.draw_wing(&mut layer, &sails, half(g.p), g.heading, s / 2.0, age, 0.42 * q * alpha, Pass::Glow);
         }
-        self.draw_wing(&mut layer, half(head), self.heading, s / 2.0, age, alpha, Pass::Glow);
-        self.draw_wing(&mut layer, half(head), self.heading, s / 2.0, age, alpha, Pass::Gap);
+        self.draw_wing(&mut layer, &sails, half(head), self.heading, s / 2.0, age, alpha, Pass::Glow);
+        self.draw_wing(&mut layer, &sails, half(head), self.heading, s / 2.0, age, alpha, Pass::Gap);
         upscale2(pm, &layer);
-        self.draw_wing(pm, (head.0 - ox, head.1 - oy), self.heading, s, age, alpha, Pass::Blade);
+        self.draw_wing(pm, &sails, (head.0 - ox, head.1 - oy), self.heading, s, age, alpha, Pass::Blade);
     }
 
-    fn draw_wing(&self, pm: &mut Pixmap, (x, y): P, rot: f32, s: f32, age: f32, alpha: f32, pass: Pass) {
+    fn draw_wing(&self, pm: &mut Pixmap, sails: &[[Sail; 3]; 2], (x, y): P, rot: f32, s: f32, age: f32, alpha: f32, pass: Pass) {
         if s <= 0.0 || alpha <= 0.0 { return; }
-        for side in [1.0, -1.0] {
+        for (side, sails) in [1.0, -1.0].into_iter().zip(sails) {
             let wing = Transform::from_translate(x, y)
                 .pre_concat(Transform::from_rotate(rot))
                 .pre_scale(side * s, s)
                 .pre_translate(-CX, -CY);
             for i in (0..3).rev() {
                 let ts = wing.pre_concat(Transform::from_rotate_at(flap(i, age), PIVOT[i].0, PIVOT[i].1));
-                let [bx, by, bw, bh] = BLADE[i];
-                let grow = |m: f32| [bx - m, by - m, bw + 2.0 * m, bh + 2.0 * m];
-                match pass {
-                    Pass::Glow => {
-                        let pulse = 0.85 + 0.15 * (age / 140.0 + i as f32).sin();
-                        blit(pm, &self.glows[i], grow(110.0), ts, alpha * pulse, BlendMode::SourceOver);
-                    }
-                    Pass::Gap => blit(pm, &self.gaps[i], grow(40.0), ts, 0.85 * alpha, BlendMode::DestinationOut),
-                    Pass::Blade => blit(pm, &self.blades[i], BLADE[i], ts, alpha, BlendMode::SourceOver),
+                let (cloth, opacity, mode) = match pass {
+                    Pass::Glow => (&sails[i].glow, alpha * (0.85 + 0.15 * (age / 140.0 + i as f32).sin()), BlendMode::SourceOver),
+                    Pass::Gap => (&sails[i].gap, 0.85 * alpha, BlendMode::DestinationOut),
+                    Pass::Blade => (&sails[i].blade, alpha, BlendMode::SourceOver),
+                };
+                if let Some((image, rect)) = cloth {
+                    blit(pm, image, *rect, ts, opacity, mode);
                 }
             }
         }
