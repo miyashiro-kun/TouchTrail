@@ -1,6 +1,6 @@
 //! Robin.
-//! Klik: not emas dan kilauan.
-//! Suara: lagu dari file robin.mp3, berbunyi selama ditekan (lihat song.rs); tanpa file = piano.
+//! Klik: not emas, kilauan, dan bunyi piano.
+//! Tahan/geser: lagu robin.mp3 berbunyi selama ditahan (lihat song.rs).
 //! Tahan (diam): tongkat di kursor, lalu spiral tangga nada tumbuh dari belakangnya.
 //! Geser: tongkat dan spiral hilang, hanya garis melodi (paranada) yang mengikuti jejak kursor;
 //! not-nya berloncatan mengikuti suara, serta bulu putih dan not ungu berjatuhan.
@@ -453,7 +453,8 @@ impl Melody {
             (self.shown_at, self.released_at) = (None, None);
             (self.rest, self.moved_at) = ((x, y), None);
             self.trail.clear();
-            if self.song.loaded() { self.song.ready() } else { self.piano.ready() }
+            self.piano.ready();
+            self.song.ready();
         } else if (x - self.start.0).hypot(y - self.start.1) > 14.0 * self.d {
             self.moved = true;
         }
@@ -465,7 +466,8 @@ impl Melody {
         self.real += real_dt * 1000.0;
         let now = self.now;
         let held = std::mem::take(&mut self.pressed);
-        self.song.set_playing(held); // lagu mengikuti lamanya tombol ditekan
+        // lagu hanya untuk tahan/geser; klik singkat memakai piano
+        self.song.set_playing(held && (self.moved || self.real - self.down_at >= HOLD_MS));
         if self.holding && !held {
             self.holding = false;
             if !self.moved && self.shown_at.is_none() && self.real - self.down_at < HOLD_MS {
@@ -573,10 +575,8 @@ impl Melody {
 
     fn tap(&mut self, (x, y): P) {
         let d = self.d;
-        if !self.song.loaded() {
-            self.piano.play(TUNE[self.step]);
-            self.step = (self.step + 1) % TUNE.len();
-        }
+        self.piano.play(TUNE[self.step]);
+        self.step = (self.step + 1) % TUNE.len();
         self.parts.retain(|q| !matches!(q.kind, Kind::Emblem)); // satu lambang saja saat klik beruntun
         self.ribbon = Some(Ribbon::new(d, &mut self.rng)); // pita baru untuk tiap klik
         self.add(Kind::Emblem, (x, y), (0.0, 0.0), EMBLEM_SIZE * d);
