@@ -10,6 +10,7 @@ mod melody;
 mod menu;
 mod piano;
 mod rasengan;
+mod song;
 mod spectrum;
 mod trails;
 mod tray;

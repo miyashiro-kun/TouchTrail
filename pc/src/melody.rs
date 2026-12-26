@@ -1,9 +1,10 @@
 //! Robin.
-//! Klik: not emas, kilauan, dan bunyi piano.
+//! Klik: not emas dan kilauan.
+//! Suara: lagu dari file robin.mp3, berbunyi selama ditekan (lihat song.rs); tanpa file = piano.
 //! Tahan (diam): tongkat di kursor, lalu spiral tangga nada tumbuh dari belakangnya.
 //! Geser: tongkat dan spiral hilang, hanya garis melodi (paranada) yang mengikuti jejak kursor;
 //! not-nya berloncatan mengikuti suara, serta bulu putih dan not ungu berjatuhan.
-use crate::{mask::{solid, Rng}, piano::Piano, spectrum::{Spectrum, BANDS}};
+use crate::{mask::{solid, Rng}, piano::Piano, song::Song, spectrum::{Spectrum, BANDS}};
 use std::{collections::VecDeque, f32::consts::{PI, TAU}};
 use tiny_skia::*;
 
@@ -219,6 +220,7 @@ pub struct Melody {
     feathers: [Pixmap; 4], // lurus sampai sangat melengkung, pendar sudah menyatu
     star: Vec<Path>,
     piano: Piano,
+    song: Song,
     step: usize, // nada berikutnya di TUNE
     ears: Spectrum, // hanya dipakai untuk menangkap suara sistem
     level: [f32; BANDS], // level yang sudah dihaluskan
@@ -411,7 +413,7 @@ impl Melody {
                 load(include_bytes!("../assets/melodi_feather_2.png")),
                 load(include_bytes!("../assets/melodi_feather_3.png")),
             ],
-            notes: note_shapes(), star: star_shape(), piano: Piano::default(), step: 0,
+            notes: note_shapes(), star: star_shape(), piano: Piano::default(), song: Song::new(), step: 0,
             ears: Spectrum::new(d), level: [0.0; BANDS], usual: [0.0; BANDS],
             pressed: false, holding: false, moved: false, down_at: 0.0, start: (0.0, 0.0),
             head: None, shown_at: None, released_at: None, dropped: (0.0, 0.0),
@@ -424,14 +426,15 @@ impl Melody {
     /// Lepas perangkat suara bila trail lain yang dipilih.
     /// Suara sistem ditangkap hanya selagi trail ini dipilih.
     pub fn listen(&mut self, on: bool, dt: f32) {
-        if !on { self.piano.close(); }
+        if !on { self.piano.close(); self.song.close(); }
         self.ears.listen(on, dt);
     }
 
-    /// Kembali ke nada pertama.
-    pub fn reset_tune(&mut self) { self.step = 0; }
+    /// Kembali ke awal lagu / nada pertama.
+    pub fn reset_tune(&mut self) { self.step = 0; self.song.rewind(); }
 
     pub fn clear(&mut self) {
+        self.song.set_playing(false);
         (self.pressed, self.holding) = (false, false);
         (self.head, self.shown_at, self.released_at) = (None, None, None);
         self.parts.clear();
@@ -450,7 +453,7 @@ impl Melody {
             (self.shown_at, self.released_at) = (None, None);
             (self.rest, self.moved_at) = ((x, y), None);
             self.trail.clear();
-            self.piano.ready();
+            if self.song.loaded() { self.song.ready() } else { self.piano.ready() }
         } else if (x - self.start.0).hypot(y - self.start.1) > 14.0 * self.d {
             self.moved = true;
         }
@@ -462,6 +465,7 @@ impl Melody {
         self.real += real_dt * 1000.0;
         let now = self.now;
         let held = std::mem::take(&mut self.pressed);
+        self.song.set_playing(held); // lagu mengikuti lamanya tombol ditekan
         if self.holding && !held {
             self.holding = false;
             if !self.moved && self.shown_at.is_none() && self.real - self.down_at < HOLD_MS {
@@ -569,8 +573,10 @@ impl Melody {
 
     fn tap(&mut self, (x, y): P) {
         let d = self.d;
-        self.piano.play(TUNE[self.step]);
-        self.step = (self.step + 1) % TUNE.len();
+        if !self.song.loaded() {
+            self.piano.play(TUNE[self.step]);
+            self.step = (self.step + 1) % TUNE.len();
+        }
         self.parts.retain(|q| !matches!(q.kind, Kind::Emblem)); // satu lambang saja saat klik beruntun
         self.ribbon = Some(Ribbon::new(d, &mut self.rng)); // pita baru untuk tiap klik
         self.add(Kind::Emblem, (x, y), (0.0, 0.0), EMBLEM_SIZE * d);
