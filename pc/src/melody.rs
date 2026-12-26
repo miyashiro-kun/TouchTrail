@@ -1,9 +1,10 @@
 //! Robin.
 //! Klik: not emas, kilauan, dan bunyi piano.
-//! Tahan/geser: tongkat di kursor, lalu spiral tangga nada tumbuh dari belakangnya.
-//! Saat digeser, bulu putih dan not ungu berjatuhan.
+//! Tahan (diam): tongkat di kursor, lalu spiral tangga nada tumbuh dari belakangnya.
+//! Geser: tongkat dan spiral hilang, hanya garis melodi (paranada) yang mengikuti jejak kursor;
+//! not-nya berloncatan mengikuti suara, serta bulu putih dan not ungu berjatuhan.
 use crate::{mask::{solid, Rng}, piano::Piano, spectrum::{Spectrum, BANDS}};
-use std::f32::consts::{PI, TAU};
+use std::{collections::VecDeque, f32::consts::{PI, TAU}};
 use tiny_skia::*;
 
 type P = (f32, f32);
@@ -22,6 +23,15 @@ const STEPS: usize = 8; // titik per potongan
 const SPIRAL_NOTES: usize = 14;
 const JUMP: f32 = 4.5; // loncatan not terjauh, dalam jarak antar garis
 const TWINKLES: usize = 34; // kelap-kelip di sepanjang garis
+// garis melodi saat geser
+const IDLE_MS: f32 = 350.0; // kursor diam selama ini = kembali ke mode tahan
+const TRAIL_MS: f32 = 1100.0; // umur jejak
+const TRAIL_MAX: f32 = 700.0; // panjang jejak terjauh
+const TRAIL_STEP: f32 = 7.0; // jarak antar titik setelah disampel ulang
+const TRAIL_GAP: f32 = 6.5; // jarak antar garis paranada
+const NOTE_SPACE: f32 = 52.0; // jarak antar not di sepanjang jejak
+const NOTE_FLOW: f32 = 0.07; // kecepatan not mengalir ke ekor, per milidetik
+const SWAP_S: f32 = 0.16; // lama spiral memudar saat mulai digeser
 // kepakan sayap bawah; titik putar dalam piksel gambar 400x400
 const FLAP_MS: f32 = 1400.0;
 const PIVOT_L: P = (166.0, 292.5);
@@ -222,6 +232,12 @@ pub struct Melody {
     shown_at: Option<f32>,
     released_at: Option<f32>,
     dropped: P, // tempat bulu terakhir dijatuhkan
+    trail: VecDeque<(P, f32)>, // jejak geser: posisi dan waktu, terbaru di belakang
+    rest: P, // titik acuan untuk mengenali gerakan
+    moved_at: Option<f32>, // waktu asli gerakan terakhir
+    spiral_from: f32, // waktu spiral mulai tumbuh
+    spiral_vis: f32, // tongkat dan spiral: 0 = tersembunyi (sedang digeser), 1 = tampil
+    staff_from: f32, // waktu tongkat mulai muncul
     parts: Vec<Part>,
     lean: P, // kemiringan tongkat: vektor -1..1 searah geseran
     aim: P,
@@ -398,7 +414,8 @@ impl Melody {
             notes: note_shapes(), star: star_shape(), piano: Piano::default(), step: 0,
             ears: Spectrum::new(d), level: [0.0; BANDS], usual: [0.0; BANDS],
             pressed: false, holding: false, moved: false, down_at: 0.0, start: (0.0, 0.0),
-            head: None, shown_at: None, released_at: None, dropped: (0.0, 0.0), parts: vec![], lean: (0.0, 0.0), aim: (0.0, 0.0), last: (0.0, 0.0), ribbon: None,
+            head: None, shown_at: None, released_at: None, dropped: (0.0, 0.0),
+            trail: VecDeque::new(), rest: (0.0, 0.0), moved_at: None, spiral_from: 0.0, spiral_vis: 0.0, staff_from: 0.0, parts: vec![], lean: (0.0, 0.0), aim: (0.0, 0.0), last: (0.0, 0.0), ribbon: None,
         }
     }
 
@@ -418,6 +435,8 @@ impl Melody {
         (self.pressed, self.holding) = (false, false);
         (self.head, self.shown_at, self.released_at) = (None, None, None);
         self.parts.clear();
+        self.trail.clear();
+        self.moved_at = None;
         self.ribbon = None;
         (self.level, self.usual) = ([0.0; BANDS], [0.0; BANDS]);
     }
@@ -429,6 +448,8 @@ impl Melody {
             (self.down_at, self.start) = (self.real, (x, y));
             (self.moved, self.holding) = (false, true);
             (self.shown_at, self.released_at) = (None, None);
+            (self.rest, self.moved_at) = ((x, y), None);
+            self.trail.clear();
             self.piano.ready();
         } else if (x - self.start.0).hypot(y - self.start.1) > 14.0 * self.d {
             self.moved = true;
@@ -456,7 +477,9 @@ impl Melody {
         }
         if self.released_at.is_some_and(|t| now - t >= FADE_MS) {
             (self.head, self.shown_at, self.released_at) = (None, None, None);
+            self.trail.clear();
         }
+        while self.trail.front().is_some_and(|q| now - q.1 > TRAIL_MS) { self.trail.pop_front(); }
 
         let Some(head) = self.head else { return };
         // naik cepat, turun pelan, supaya hentakan terlihat jelas tanpa bergetar
@@ -465,11 +488,34 @@ impl Melody {
             self.level[i] += (heard - self.level[i]) * (real_dt * speed).min(1.0);
             self.usual[i] += (heard - self.usual[i]) * (real_dt * 2.0).min(1.0);
         }
+        // kenali geser: kursor menjauh dari titik acuan
+        let mut before = None; // titik diam terakhir, pangkal jejak baru
+        if self.holding && (head.0 - self.rest.0).hypot(head.1 - self.rest.1) > 14.0 * self.d {
+            before = Some(self.rest);
+            (self.rest, self.moved_at) = (head, Some(self.real));
+        }
+        let dragging = self.moved_at.is_some_and(|t| self.real - t < IDLE_MS);
         if self.shown_at.is_none() {
             if !self.holding || (!self.moved && self.real - self.down_at < HOLD_MS) { return; }
             self.shown_at = Some(now);
             self.dropped = self.start;
             (self.lean, self.aim, self.last) = ((0.0, 0.0), (0.0, 0.0), head);
+            before = self.moved.then_some(self.start);
+            self.staff_from = now;
+            (self.spiral_from, self.spiral_vis) = (now + SPIRAL_DELAY, if dragging { 0.0 } else { 1.0 });
+        }
+        if self.holding {
+            if dragging {
+                if self.trail.is_empty() {
+                    if let Some(p) = before { self.trail.push_back((p, now)); }
+                }
+                if self.trail.back().map_or(true, |q| (head.0 - q.0.0).hypot(head.1 - q.0.1) > 4.0 * self.d) {
+                    self.trail.push_back((head, now));
+                }
+                self.spiral_vis = (self.spiral_vis - real_dt / SWAP_S).max(0.0);
+            } else if self.spiral_vis < 1.0 {
+                (self.staff_from, self.spiral_from, self.spiral_vis) = (now, now, 1.0); // muncul lagi saat diam
+            }
         }
         // condong ke arah geseran terakhir, bertahan selama tombol ditahan
         let (dx, dy) = (head.0 - self.last.0, head.1 - self.last.1);
@@ -550,16 +596,17 @@ impl Melody {
             let r = q.size * 1.4; // termasuk pita yang menjuntai
             [(q.p.0 - r, q.p.1 - r), (q.p.0 + r, q.p.1 + r)]
         });
-        wand.chain(parts).chain(emblems)
+        let head = self.head.filter(|_| !self.trail.is_empty());
+        wand.chain(parts).chain(emblems).chain(self.trail.iter().map(|q| q.0)).chain(head)
     }
 
     pub fn draw(&self, pm: &mut Pixmap, ox: f32, oy: f32) {
-        if let (Some(head), Some(shown)) = (self.head, self.shown_at) {
+        if let (Some(head), Some(_)) = (self.head, self.shown_at) {
             let fade = self.released_at.map_or(1.0, |t| (1.0 - (self.now - t) / FADE_MS).clamp(0.0, 1.0));
             let at = (head.0 - ox, head.1 - oy);
-            let age = self.now - shown;
-            self.draw_spiral(pm, at, age - SPIRAL_DELAY, fade);
-            self.draw_staff(pm, at, age, fade); // di depan, spiral keluar dari baliknya
+            self.draw_spiral(pm, at, self.now - self.spiral_from, fade * self.spiral_vis);
+            self.draw_trail(pm, (ox, oy), fade);
+            self.draw_staff(pm, at, self.now - self.staff_from, fade * self.spiral_vis); // hanya saat diam
         }
         self.draw_parts(pm, ox, oy);
     }
@@ -612,12 +659,122 @@ impl Melody {
             let u = (i as f32 / SPIRAL_NOTES as f32 + now / 22000.0).fract();
             if u > grown { continue; }
             let band = i * BANDS / SPIRAL_NOTES;
-            let hit = (self.level[band] * 0.45 + (self.level[band] - self.usual[band]).max(0.0) * 2.0).min(1.0);
+            let hit = self.hit(band);
             let gap = line_gap(u, d);
             let p = spiral(c, u, spin, hit * gap * JUMP, d);
             let edge = (u / 0.06).min((1.0 - u) / 0.08).clamp(0.0, 1.0);
             let size = gap * 0.95 * (1.0 + 0.35 * hit);
             radiant(pm, &self.notes[i % 3], p, size, WHITE, fade * edge * taper(u / grown).max(0.15), d);
+        }
+    }
+
+    /// Level suara satu pita jadi kekuatan loncatan not, 0..1.
+    fn hit(&self, band: usize) -> f32 {
+        (self.level[band] * 0.45 + (self.level[band] - self.usual[band]).max(0.0) * 2.0).min(1.0)
+    }
+
+    /// Jejak dari kursor ke ekor, disampel tiap TRAIL_STEP lalu dihaluskan.
+    fn spine(&self) -> Vec<P> {
+        let d = self.d;
+        let (Some(head), false) = (self.head, self.trail.is_empty()) else { return vec![] };
+        let (step, max) = (TRAIL_STEP * d, TRAIL_MAX * d);
+        let mut out = vec![head];
+        let (mut from, mut walked, mut next) = (head, 0.0, step);
+        for &(to, _) in self.trail.iter().rev() {
+            let len = (to.0 - from.0).hypot(to.1 - from.1);
+            while len > 0.0 && next <= walked + len && next <= max {
+                let k = (next - walked) / len;
+                out.push((from.0 + (to.0 - from.0) * k, from.1 + (to.1 - from.1) * k));
+                next += step;
+            }
+            walked += len;
+            from = to;
+        }
+        for _ in 0..4 { // belokan tajam dibulatkan supaya garis tidak saling menyilang
+            let old = out.clone();
+            for i in 1..old.len().saturating_sub(1) {
+                out[i] = (old[i - 1].0 * 0.25 + old[i].0 * 0.5 + old[i + 1].0 * 0.25,
+                          old[i - 1].1 * 0.25 + old[i].1 * 0.5 + old[i + 1].1 * 0.25);
+            }
+        }
+        out
+    }
+
+    /// Garis melodi saat geser: paranada bergelombang di sepanjang jejak, dengan kilau dan not.
+    fn draw_trail(&self, pm: &mut Pixmap, (ox, oy): P, fade: f32) {
+        let spine = self.spine();
+        if spine.len() < 3 || fade <= 0.0 { return; }
+        let (d, now, n) = (self.d, self.now, spine.len());
+        let total = (n - 1) as f32 * TRAIL_STEP * d;
+        let ends = (total / (60.0 * d)).min(1.0); // jejak pendek muncul pelan
+        let gap = TRAIL_GAP * d;
+        // normal tiap titik; arahnya dijaga berurutan supaya garis tidak terpelintir
+        let normal: Vec<P> = (0..n).map(|i| {
+            let (a, b) = (spine[i.saturating_sub(2)], spine[(i + 2).min(n - 1)]);
+            let len = (b.0 - a.0).hypot(b.1 - a.1).max(0.001);
+            ((b.1 - a.1) / len, -(b.0 - a.0) / len)
+        }).collect();
+        // titik pada jarak `s` dari kursor, digeser `offset` tegak lurus jejak
+        let at = |s: f32, offset: f32| -> (P, P) {
+            let f = (s / (TRAIL_STEP * d)).clamp(0.0, (n - 1) as f32);
+            let (i, k) = ((f as usize).min(n - 2), f - (f as usize).min(n - 2) as f32);
+            let mix = |a: P, b: P| (a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k);
+            let (p, m) = (mix(spine[i], spine[i + 1]), mix(normal[i], normal[i + 1]));
+            // gelombang melodi, nol di kursor
+            let wave = (s / (26.0 * d) - now / 170.0).sin() * 7.0 * d * (s / (90.0 * d)).min(1.0);
+            let o = offset + wave;
+            ((p.0 + m.0 * o - ox, p.1 + m.1 * o - oy), m)
+        };
+        let id = Transform::identity();
+
+        let chunks = (n / 3).clamp(1, CHUNKS);
+        for c in 0..chunks {
+            let (from, to) = (c as f32 / chunks as f32, (c + 1) as f32 / chunks as f32);
+            let soft = (0.3 + (from + to) / 2.0 * total / (60.0 * d)).min(1.0); // ujung di kursor lembut
+            let alpha = fade * ends * soft * taper((from + to) / 2.0);
+            if alpha <= 0.01 { continue; }
+            let (a, b) = (from * total, to * total);
+            let steps = ((b - a) / (TRAIL_STEP * d)).ceil().max(1.0) as usize;
+            let mut pb = PathBuilder::new();
+            for line in -2..=2 {
+                for s in 0..=steps {
+                    let p = at(a + (b - a) * s as f32 / steps as f32, line as f32 * gap).0;
+                    if s == 0 { pb.move_to(p.0, p.1) } else { pb.line_to(p.0, p.1) }
+                }
+            }
+            let Some(path) = pb.finish() else { continue };
+            let stroke = |width: f32| Stroke { width: width * d, line_join: LineJoin::Round, ..Default::default() };
+            pm.stroke_path(&path, &paint(HALO, 0.09 * alpha), &stroke(8.0), id, None);
+            pm.stroke_path(&path, &paint(HALO, 0.22 * alpha), &stroke(3.6), id, None);
+            pm.stroke_path(&path, &paint(WHITE, 0.95 * alpha), &stroke(1.2), id, None);
+        }
+
+        for i in 0..TWINKLES {
+            let k = i as f32;
+            let u = (k * 0.618_034).fract();
+            let beat = (now / (150.0 + (i % 7) as f32 * 35.0) + k * 2.4).sin().max(0.0);
+            let shine = beat * beat * beat;
+            let p = at(u * total, ((k * 0.381_97).fract() - 0.5) * 9.0 * gap).0;
+            let size = (3.0 + (i % 4) as f32 * 1.4) * d * (0.4 + 0.6 * shine);
+            glowing(pm, &self.star, p, size, 0.0, HALO, fade * ends * shine * taper(u).max(0.25), d);
+        }
+
+        // not mengalir dari kursor ke ekor; loncatannya mengikuti suara seperti di spiral
+        let space = NOTE_SPACE * d;
+        let flow = now * NOTE_FLOW * d;
+        let passed = (flow / space).floor() as i64;
+        for slot in 0.. {
+            let s = slot as f32 * space + flow % space;
+            if s > total { break; }
+            let id = slot as i64 - passed; // tetap milik not yang sama selama mengalir
+            let hit = self.hit((id * 7).rem_euclid(BANDS as i64) as usize);
+            let (_, m) = at(s, 0.0);
+            let up = if m.1 > 0.0 { -1.0 } else { 1.0 }; // loncat ke atas layar
+            let p = at(s, up * hit * gap * JUMP).0;
+            let u = s / total;
+            let edge = (s / (30.0 * d)).min((total - s) / (30.0 * d)).clamp(0.0, 1.0);
+            let size = gap * 0.95 * (1.0 + 0.35 * hit);
+            radiant(pm, &self.notes[id.rem_euclid(3) as usize], p, size, WHITE, fade * edge * taper(u).max(0.15), d);
         }
     }
 
