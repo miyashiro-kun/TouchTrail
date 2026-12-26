@@ -87,7 +87,10 @@ private object RobinPiano {
     } catch (_: Exception) { null }
 }
 
-/** Ketuk: not emas dan piano. Tahan/geser: tongkat, spiral paranada, bulu dan not berjatuhan. */
+/**
+ * Ketuk: lambang dan not emas. Tahan (diam): tongkat dan spiral paranada. Geser: hanya garis melodi
+ * yang mengikuti jejak jari, plus bulu dan not. Ketuk berbunyi piano; tahan/geser memutar RobinSong.
+ */
 class RobinTrail(d: Float) : Trail(d) {
     override val fadeMs = 450L
 
@@ -106,7 +109,6 @@ class RobinTrail(d: Float) : Trail(d) {
     private var dropY = 0f
     private var moved = false
     private var holding = false
-    private var tapped = false
     private var shownAt = -1L
     // kemiringan 3D tongkat: vektor -1..1 searah geseran, beserta posisi jari di frame sebelumnya
     private var leanX = 0f
@@ -127,13 +129,34 @@ class RobinTrail(d: Float) : Trail(d) {
 
     private var ribbon: Ribbon? = null
 
+    // geser: jejak jari (x, y, waktu; terbaru di belakang), pengenal gerakan, dan tampil-tidaknya tongkat
+    private val trail = ArrayDeque<FloatArray>()
+    private val born = ArrayDeque<Long>()
+    private var restX = 0f
+    private var restY = 0f
+    private var movedAt = -1L
+    private var spiralFrom = 0L
+    private var staffFrom = 0L
+    private var vis = 0f // tongkat dan spiral: 0 = tersembunyi (sedang digeser), 1 = tampil
+
+    private var finger = false  // jari asli menempel (bukan contoh di kartu)
+    private var singing = false // jari ini sedang memutar lagu
+    private var tapped = false
+
     init { RobinPiano.prepare() }
+
+    override fun onPress() { finger = true }
+    override fun onUnpress() { finger = false; singing = false; RobinSong.release(this) }
+
+    /** Hanya ketukan jari asli (bukan contoh di kartu) yang berbunyi piano. */
+    override fun onTap() { if (tapped) RobinPiano.next(); tapped = false }
 
     override fun onAdd(x: Float, y: Float, t: Long, first: Boolean) {
         this.x = x; this.y = y
         if (first) {
             downAt = SystemClock.uptimeMillis(); downX = x; downY = y; dropX = x; dropY = y
             moved = false; holding = true; tapped = false; shownAt = -1L
+            restX = x; restY = y; movedAt = -1L; trail.clear(); born.clear()
         } else if (hypot(x - downX, y - downY) > 14f * d) moved = true
     }
 
@@ -154,9 +177,6 @@ class RobinTrail(d: Float) : Trail(d) {
         holding = false
     }
 
-    /** Hanya ketukan jari asli (bukan contoh di kartu) yang berbunyi. */
-    override fun onTap() { if (tapped) RobinPiano.next(); tapped = false }
-
     override fun hasLive() = parts.isNotEmpty()
 
     private fun add(kind: Int, px: Float, py: Float, vx: Float, vy: Float, size: Float) {
@@ -171,18 +191,43 @@ class RobinTrail(d: Float) : Trail(d) {
     }
 
     override fun render(c: Canvas, now: Long, dt: Long) {
-        if (shownAt < 0L && holding && head() != null && (moved || SystemClock.uptimeMillis() - downAt >= HOLD_MS)) {
+        // kenali geser: jari menjauh dari titik acuan
+        val real = SystemClock.uptimeMillis()
+        var before: FloatArray? = null // titik diam terakhir, pangkal jejak baru
+        if (holding && hypot(x - restX, y - restY) > 14f * d) {
+            before = floatArrayOf(restX, restY)
+            restX = x; restY = y; movedAt = real
+        }
+        val dragging = movedAt >= 0L && real - movedAt < IDLE_MS
+        if (shownAt < 0L && holding && head() != null && (moved || real - downAt >= HOLD_MS)) {
             shownAt = now
             leanX = 0f; leanY = 0f; aimX = 0f; aimY = 0f; lastX = x; lastY = y
+            if (moved) before = floatArrayOf(downX, downY)
+            staffFrom = now; spiralFrom = now + 350L; vis = if (dragging) 0f else 1f
+        }
+        // lagu baru mulai setelah dipastikan tahan/geser, jadi ketukan hanya berbunyi piano
+        if (finger && holding && shownAt >= 0L && !singing) { singing = true; RobinSong.press(this) }
+        while (born.isNotEmpty() && now - born.first() > TRAIL_MS) { born.removeFirst(); trail.removeFirst() }
+        if (holding && shownAt >= 0L) {
+            if (dragging) {
+                if (trail.isEmpty()) before?.let { trail.addLast(it); born.addLast(now) }
+                val last = trail.lastOrNull()
+                if (last == null || hypot(x - last[0], y - last[1]) > 4f * u) {
+                    trail.addLast(floatArrayOf(x, y)); born.addLast(now)
+                }
+                vis = (vis - dt / SWAP_MS).coerceAtLeast(0f)
+            } else if (vis < 1f) {
+                staffFrom = now; spiralFrom = now; vis = 1f // muncul lagi saat diam
+            }
         }
         val alpha = fade(now)
         if (shownAt >= 0L && strokes.isNotEmpty() && alpha > 0f) {
             if (holding && hypot(x - dropX, y - dropY) > 60f * u / amount) { dropX = x; dropY = y; shed() }
             listen(dt)
             follow(dt)
-            val age = (now - shownAt).toFloat()
-            spiral(c, now, age - 350f, alpha)
-            staff(c, now, age, alpha)
+            spiral(c, now, (now - spiralFrom).toFloat(), alpha * vis)
+            melodyTrail(c, now, alpha)
+            staff(c, now, (now - staffFrom).toFloat(), alpha * vis) // hanya saat diam
         }
         drawParts(c, now)
     }
@@ -248,7 +293,7 @@ class RobinTrail(d: Float) : Trail(d) {
     }
 
     private fun spiral(c: Canvas, now: Long, age: Float, alpha: Float) {
-        if (age <= 0f) return
+        if (age <= 0f || alpha <= 0f) return
         val grown = 1f - (1f - (age / 1000f).coerceAtMost(1f)).pow(3)
         val spin = -(now % (2600.0 * 2 * PI).toLong()) / 2600f
         fun angle(t: Float) = t * 2.5f * TAU + spin
@@ -286,11 +331,119 @@ class RobinTrail(d: Float) : Trail(d) {
             val t = (i / flowing.toFloat() + (now % 22000L) / 22000f) % 1f
             if (t > grown) continue
             val band = i * MusicLevel.BANDS / flowing
-            val hit = min(level[band] * 0.45f + max(level[band] - usual[band], 0f) * 2f, 1f)
+            val hit = hit(band)
             val r = radius(t) + hit * gap(t) * 4.5f
             val edge = min(t / 0.06f, (1f - t) / 0.08f).coerceIn(0f, 1f)
             radiant(c, notes[i % 3], x + r * cos(angle(t)), y + r * sin(angle(t)), gap(t) * 0.95f * (1f + 0.35f * hit),
                 Color.WHITE, alpha * edge * max(taper(t / grown), 0.15f))
+        }
+    }
+
+    /** Level suara satu pita jadi kekuatan loncatan not, 0..1. */
+    private fun hit(band: Int) = min(level[band] * 0.45f + max(level[band] - usual[band], 0f) * 2f, 1f)
+
+    /** Garis melodi saat geser: paranada bergelombang di sepanjang jejak, dengan kilau dan not. */
+    private fun melodyTrail(c: Canvas, now: Long, alpha: Float) {
+        if (trail.isEmpty()) return
+        // sampel ulang dari jari ke ekor
+        val step = 7f * u
+        val xs = ArrayList<Float>()
+        val ys = ArrayList<Float>()
+        xs.add(x); ys.add(y)
+        var fx = x
+        var fy = y
+        var walked = 0f
+        var next = step
+        for (i in trail.indices.reversed()) {
+            val (tx, ty) = trail[i]
+            val len = hypot(tx - fx, ty - fy)
+            while (len > 0f && next <= walked + len && next <= TRAIL_MAX * u) {
+                val k = (next - walked) / len
+                xs.add(fx + (tx - fx) * k); ys.add(fy + (ty - fy) * k)
+                next += step
+            }
+            walked += len; fx = tx; fy = ty
+        }
+        val n = xs.size
+        if (n < 3) return
+        repeat(4) { // belokan tajam dibulatkan supaya garis tidak saling menyilang
+            var px = xs[0]
+            var py = ys[0]
+            for (i in 1 until n - 1) {
+                val cx = xs[i]
+                val cy = ys[i]
+                xs[i] = px * 0.25f + cx * 0.5f + xs[i + 1] * 0.25f
+                ys[i] = py * 0.25f + cy * 0.5f + ys[i + 1] * 0.25f
+                px = cx; py = cy
+            }
+        }
+        val nx = FloatArray(n)
+        val ny = FloatArray(n)
+        for (i in 0 until n) {
+            val a = max(i - 2, 0)
+            val b = min(i + 2, n - 1)
+            val len = max(hypot(xs[b] - xs[a], ys[b] - ys[a]), 0.001f)
+            nx[i] = (ys[b] - ys[a]) / len
+            ny[i] = -(xs[b] - xs[a]) / len
+        }
+        val total = (n - 1) * step
+        val ends = min(total / (60f * u), 1f)
+        val gap = 6.5f * u
+        val time = (now % 1_000_000L).toFloat()
+        val out = FloatArray(2)
+        // titik pada jarak s dari jari, digeser offset tegak lurus jejak
+        fun at(s: Float, offset: Float) {
+            val f = (s / step).coerceIn(0f, (n - 1).toFloat())
+            val i = min(f.toInt(), n - 2)
+            val k = f - i
+            val o = offset + sin(s / (26f * u) - time / 170f) * 7f * u * min(s / (90f * u), 1f) // gelombang
+            out[0] = xs[i] + (xs[i + 1] - xs[i]) * k + (nx[i] + (nx[i + 1] - nx[i]) * k) * o
+            out[1] = ys[i] + (ys[i + 1] - ys[i]) * k + (ny[i] + (ny[i + 1] - ny[i]) * k) * o
+        }
+
+        val chunks = (n / 3).coerceIn(1, 30)
+        for (chunk in 0 until chunks) {
+            val from = chunk / chunks.toFloat()
+            val to = (chunk + 1) / chunks.toFloat()
+            val mid = (from + to) / 2f
+            val a = alpha * ends * min(0.3f + mid * total / (60f * u), 1f) * taper(mid)
+            if (a <= 0.01f) continue
+            val steps = max(ceil((to - from) * total / step).toInt(), 1)
+            path.rewind()
+            for (line in -2..2) for (s in 0..steps) {
+                at((from + (to - from) * s / steps) * total, line * gap)
+                if (s == 0) path.moveTo(out[0], out[1]) else path.lineTo(out[0], out[1])
+            }
+            stroke(c, path, HALO, 0.09f * a, 8f * u)
+            stroke(c, path, HALO, 0.22f * a, 3.6f * u)
+            stroke(c, path, Color.WHITE, 0.95f * a, 1.2f * u)
+        }
+
+        for (i in 0 until 30) { // kelap-kelip
+            val t = (i * 0.618034f) % 1f
+            val shine = max(0f, sin((now % 100_000L) / (150f + (i % 7) * 35f) + i * 2.4f)).pow(3)
+            at(t * total, ((i * 0.38197f) % 1f - 0.5f) * 9f * gap)
+            glowing(c, star, out[0], out[1], (3f + (i % 4) * 1.4f) * u * (0.4f + 0.6f * shine), 0f, HALO,
+                alpha * ends * shine * max(taper(t), 0.25f))
+        }
+
+        // not mengalir dari jari ke ekor; loncatannya mengikuti irama seperti di spiral
+        val space = 52f * u
+        val flow = (now % 1_000_000L) * 0.07f * u
+        val passed = floor(flow / space).toInt()
+        var slot = 0
+        while (true) {
+            val s = slot * space + flow % space
+            if (s > total) break
+            val id = slot - passed // tetap milik not yang sama selama mengalir
+            val hit = hit((id * 7).mod(MusicLevel.BANDS))
+            val i = min((s / step).toInt(), n - 1)
+            val up = if (ny[i] > 0f) -1f else 1f // loncat ke atas layar
+            at(s, up * hit * gap * 4.5f)
+            val edge = min(s / (30f * u), (total - s) / (30f * u)).coerceIn(0f, 1f)
+            radiant(c, notes[id.mod(3)], out[0], out[1], gap * 0.95f * (1f + 0.35f * hit), Color.WHITE,
+                alpha * edge * max(taper(s / total), 0.15f))
+            slot++
         }
     }
 
@@ -483,6 +636,10 @@ class RobinTrail(d: Float) : Trail(d) {
 
     private companion object {
         const val HOLD_MS = 220L
+        const val IDLE_MS = 350L   // jari diam selama ini = kembali ke mode tahan
+        const val TRAIL_MS = 1100L // umur jejak geser
+        const val TRAIL_MAX = 600f // panjang jejak terjauh, dalam satuan u
+        const val SWAP_MS = 160f   // lama tongkat dan spiral memudar saat mulai digeser
         const val MAX_TILT = 0.24f // radian, sekitar 14 derajat
         const val ROLL = 7f        // derajat
         const val DEPTH = 700f     // jarak kamera dalam piksel gambar; makin kecil makin terasa 3D
