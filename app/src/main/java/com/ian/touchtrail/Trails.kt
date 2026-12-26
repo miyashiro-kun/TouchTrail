@@ -40,7 +40,7 @@ enum class SpecialTrail(val id: String, val title: String, val desc: String) {
     MASK("mask", "Aeon Aha", "Topeng keluar satu per satu di sepanjang goresanmu dengan sedikit konfeti merah putih, melayang sambil terbalik dan berputar, lalu pecah jadi konfeti."),
     LV999("lv999", "LV.999", "Ketuk: angka 999 (sesekali Lv UP) muncul beruntun lalu berkedip naik seperti skor game. Tahan: sayap energi muncul di jari, geser untuk meninggalkan jejak cahaya."),
     KUPU("kupu", "Firefly", "Ketuk: bros pita dengan empat sayap kupu-kupu dan pita panjang berkibar. Tahan diam: jam berapi hitam-ungu. Geser: sayap lemas seperti kain yang tertinggal dan mengayun, dengan kupu-kupu kecil."),
-    ROBIN("robin", "Robin", "Ketuk: not emas berkilau dan nada piano berurutan. Tahan: tongkat bersayap muncul dengan spiral paranada yang mengikuti irama musik, geser untuk menjatuhkan bulu dan not."),
+    ROBIN("robin", "Robin", "Ketuk: not emas berkilau dan nada piano. Tahan: lagu berbunyi, tongkat bersayap muncul dengan spiral paranada. Geser: garis melodi mengikuti jari, dengan bulu dan not."),
     JIXUAN("jixuan", "Ji Xuan", "Geser: burung hitam berurat emas mengepak di jarimu, diselimuti aura asap hitam, menjatuhkan jimat emas. Tahan: pusaran hitam emas menyedot jimat ke pusat, lalu muncul jimat besar beraura."),
     KAMEHAMEHA("kamehameha", "Kamehameha", "Sinar Kamehameha bergaya cel shading dengan nyala api biru berujung halus, pita spiral, dan petir biru yang mengikuti goresanmu.");
 
@@ -147,6 +147,12 @@ abstract class Trail(protected val d: Float) {
     /** Jari dilepas dari layar setelah satu goresan sah. Jejak tertentu memakainya untuk memutar suara. */
     fun lift() { onLift() }
     protected open fun onLift() {}
+
+    /** Jari asli menempel / terangkat (tidak dipanggil oleh contoh di kartu). */
+    fun press() { onPress() }
+    protected open fun onPress() {}
+    fun unpress() { onUnpress() }
+    protected open fun onUnpress() {}
 
     /** Jari asli diangkat tanpa menggores layar (ketukan). Tidak dipanggil oleh contoh di kartu. */
     fun tap() { onTap() }

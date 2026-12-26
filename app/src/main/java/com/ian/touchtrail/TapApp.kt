@@ -19,6 +19,7 @@ class TapApp : Application() {
         Lv999Assets.init(this)
         KupuAssets.init(this)
         RobinAssets.init(this)
+        RobinSong.init(this)
         JiXuanAssets.init(this)
         DynamicColors.applyToActivitiesIfAvailable(this)
     }

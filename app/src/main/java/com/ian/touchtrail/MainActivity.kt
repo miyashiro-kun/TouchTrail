@@ -654,7 +654,7 @@ class MainActivity : AppCompatActivity() {
         if (t == SpecialTrail.ROBIN) {
             slider(L.t("Partikel"), 0.25f, 2f, 0.25f, cfg.amount) { save(cfg.copy(amount = it)) }
             col.addView(MaterialSwitch(this).apply {
-                text = L.t("Suara piano"); isChecked = Prefs.robinSound(this@MainActivity); setPadding(dp(8), 0, dp(8), 0)
+                text = L.t("Suara piano & lagu"); isChecked = Prefs.robinSound(this@MainActivity); setPadding(dp(8), 0, dp(8), 0)
                 setOnCheckedChangeListener { _, on -> Prefs.setRobinSound(this@MainActivity, on) }
             }, lp())
             slider(L.t("Volume"), 0f, 1f, 0.05f, Prefs.robinVolume(this)) { Prefs.setRobinVolume(this, it) }

@@ -52,7 +52,7 @@ object Prefs {
     fun musicEq(c: Context) = sp(c).getBoolean("music_eq", false)
     fun setMusicEq(c: Context, v: Boolean) { sp(c).edit().putBoolean("music_eq", v).apply() }
 
-    /** Piano Robin saat ketuk, dan volumenya (0..1). */
+    /** Piano Robin saat ketuk dan lagu saat tahan, serta volumenya (0..1). */
     fun robinSound(c: Context) = sp(c).getBoolean("robin_sound", true)
     fun setRobinSound(c: Context, v: Boolean) { sp(c).edit().putBoolean("robin_sound", v).apply() }
     fun robinVolume(c: Context) = sp(c).getFloat("robin_volume", 1f)

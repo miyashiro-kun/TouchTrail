@@ -40,7 +40,16 @@ class TrailCanvasView(ctx: Context) : View(ctx) {
     /** Jeda sebelum jejak mulai memudar setelah jari lepas. */
     var releaseDelayMs = 120L
 
+    /** Jejak akan dibuang atau view dilepas: hentikan suara milik jari yang masih menempel. */
+    private fun unpressAll() { fingers.forEach { it.trail.unpress() } }
+
+    override fun onDetachedFromWindow() {
+        unpressAll()
+        super.onDetachedFromWindow()
+    }
+
     fun setTrail(t: SpecialTrail, cfg: TrailConfig) {
+        unpressAll()
         fingers.clear()
         newTrail = { t.create(density, cfg).also { it.ink = ink } }
         invalidate()
@@ -48,6 +57,7 @@ class TrailCanvasView(ctx: Context) : View(ctx) {
 
     /** [extra] = trail jari ke-2 dan seterusnya; jari di luar daftar memakai [t]. */
     fun setTrail(t: GeezTrail, cfg: TrailConfig, extra: List<GeezTrail> = emptyList()) {
+        unpressAll()
         fingers.clear()
         newTrail = { slot -> (extra.getOrNull(slot - 1) ?: t).create(density, cfg).also { it.ink = ink } }
         invalidate()
@@ -81,6 +91,7 @@ class TrailCanvasView(ctx: Context) : View(ctx) {
                 }
                 f.id = id; f.down = true; f.pathLen = 0f; f.lx = x; f.ly = y
                 f.trail.begin(x, y, now)
+                if (id != 99) f.trail.press()
             }
             MotionEvent.ACTION_MOVE -> fingers.firstOrNull { it.down && it.id == id }?.let { f ->
                 f.pathLen += hypot(x - f.lx, y - f.ly); f.lx = x; f.ly = y
@@ -89,6 +100,7 @@ class TrailCanvasView(ctx: Context) : View(ctx) {
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
                 for (f in fingers) if (f.down && (id < 0 || f.id == id)) {
                     f.down = false
+                    f.trail.unpress()
                     f.trail.end()
                     // sama seperti di Geez Launcher: "lift" (suara Paimon) hanya untuk goresan, bukan ketukan
                     if (action == MotionEvent.ACTION_UP && f.pathLen >= slop * 2f) f.trail.lift()
