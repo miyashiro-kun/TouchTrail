@@ -1,9 +1,10 @@
-//! Lagu dari file milik pengguna: berbunyi selama tombol kiri ditahan, jeda saat dilepas,
-//! lalu lanjut dari posisi terakhir pada tekan berikutnya. Klik singkat = potongan singkat.
-//! File: robin.mp3 (atau .m4a .wav .flac .ogg) di samping exe atau di %APPDATA%\TouchTrail.
+//! Lagu dari file milik pengguna: berbunyi selama tombol kiri ditahan (bukan klik singkat), jeda saat dilepas,
+//! lalu lanjut dari posisi terakhir pada tekan berikutnya. Klik singkat memakai piano.
+//! Bawaan: assets/robin.mp3. Bisa diganti dengan robin.mp3 (atau .m4a .wav .flac .ogg)
+//! di samping exe atau di %APPDATA%\TouchTrail.
 use cpal::{traits::{DeviceTrait, HostTrait, StreamTrait}, FromSample, SizedSample};
-use std::{fs::File, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, Ordering::SeqCst}, Arc, Mutex, OnceLock}, thread};
-use symphonia::core::{audio::SampleBuffer, codecs::CODEC_TYPE_NULL, errors::Error, io::MediaSourceStream, probe::Hint};
+use std::{fs::File, io::Cursor, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, Ordering::SeqCst}, Arc, Mutex, OnceLock}, thread};
+use symphonia::core::{audio::SampleBuffer, codecs::CODEC_TYPE_NULL, errors::Error, io::{MediaSource, MediaSourceStream}, probe::Hint};
 
 const FADE: f32 = 0.008; // detik; mulus saat mulai dan jeda, tanpa bunyi "klik"
 
@@ -36,10 +37,18 @@ fn find() -> Option<PathBuf> {
     None
 }
 
+const BUILTIN: &[u8] = include_bytes!("../assets/robin.mp3");
+
 fn decode(path: &Path) -> Option<Clip> {
-    let source = MediaSourceStream::new(Box::new(File::open(path).ok()?), Default::default());
+    read(Box::new(File::open(path).ok()?), path.extension().and_then(|e| e.to_str()))
+}
+
+fn builtin() -> Option<Clip> { read(Box::new(Cursor::new(BUILTIN)), Some("mp3")) }
+
+fn read(input: Box<dyn MediaSource>, ext: Option<&str>) -> Option<Clip> {
+    let source = MediaSourceStream::new(input, Default::default());
     let mut hint = Hint::new();
-    if let Some(ext) = path.extension().and_then(|e| e.to_str()) { hint.with_extension(ext); }
+    if let Some(ext) = ext { hint.with_extension(ext); }
     let mut format = symphonia::default::get_probe()
         .format(&hint, source, &Default::default(), &Default::default()).ok()?.format;
     let track = format.tracks().iter().find(|t| t.codec_params.codec != CODEC_TYPE_NULL)?;
@@ -116,14 +125,11 @@ impl Song {
     pub fn new() -> Self {
         let clip = Arc::new(OnceLock::new());
         let slot = clip.clone();
-        thread::spawn(move || { let _ = slot.set(find().and_then(|p| decode(&p)).map(Arc::new)); });
+        thread::spawn(move || { let _ = slot.set(find().and_then(|p| decode(&p)).or_else(builtin).map(Arc::new)); });
         Song { clip, state: Default::default(), out: None }
     }
 
     fn clip(&self) -> Option<Arc<Clip>> { self.clip.get().cloned().flatten() }
-
-    /// Ada file lagu yang berhasil dibaca (bila tidak, klik memakai piano).
-    pub fn loaded(&self) -> bool { self.clip().is_some() }
 
     /// Buka perangkat suara, atau buka ulang bila perangkatnya diganti.
     pub fn ready(&mut self) {
